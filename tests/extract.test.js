@@ -80,3 +80,61 @@ test("news-style prose (Mid-Chameliya article)", () => {
   assert.equal(f.costCr.value, 624);
   assert.equal(f.district.value, "Darchula");
 });
+
+test("project website label/value format (KBNR-style)", () => {
+  const site = `The Isuwa Khola Hydropower Project is a 97.2 MW Peaking Run-of-River (PRoR) scheme, set to deliver 674.30 GWh annually.
+Installed Capacity 97.2 MW (3 × 34.1 MW)
+Gross / Net Head 940 m / 914 m
+Dry / Wet Energy 262.54 GWh / 411.76 GWh
+Headrace Pipe
+6,911.53 m · Ø 2.17–2.27 m
+Penstock
+2,500 m · Ø 1.8 m steel
+Transmission Line 1 km, 132 kV Double Circuit
+PPA Signing 12 October 2018
+Generation License 15 May 2020
+RCOD (Proposed) 13 February 2027
+Revised Project Cost NPR 13,390 Million
+Lenders Sanima (Lead), NIMB (Co-lead), Kumari
+Features 6-hour storage, 940 m gross head.
+71 % Overall Project Progress
+Transmission Line Works
+20 %
+in Sankhuwasabha district.
+Related Group
+BIG GROUP
+Founded in 1985, BIG GROUP grew from road and building construction into hydropower in 2007. Its hydropower work includes the completed Mai Khola (4.5 MW), Mai Small Cascade (8 MW) and Upper Puwa Khola (3 MW) plants and the 166 MW Super Tamor project in development. `;
+  const f = extractFields(site, "kbnr");
+  const v = (k) => f[k]?.value;
+  assert.equal(v("mw"), 97.2);
+  assert.equal(v("type"), "PROR");
+  assert.equal(v("energyGWh"), 674.3);
+  assert.equal(v("dryGWh"), 262.54);
+  assert.equal(v("grossHead"), 940);
+  assert.equal(v("netHead"), 914);
+  assert.equal(v("headraceType"), "pipe");
+  assert.equal(v("headraceKm"), 6.91);
+  assert.equal(v("penstockKm"), 2.5);
+  assert.equal(v("peakingHours"), 6);
+  assert.equal(v("txLineKm"), 1);
+  assert.equal(v("txProgressPct"), 20);
+  assert.equal(v("progressPct"), 71);
+  assert.equal(v("ppaStatus"), "signed");
+  assert.equal(v("ppaDate"), "2018-10-12");
+  assert.equal(v("genLicenceDate"), "2020-05-15");
+  assert.equal(v("rcod"), "2027-02-13");
+  assert.equal(v("costCr"), 1339);
+  assert.equal(v("leadBank"), "Sanima");
+  assert.equal(v("district"), "Sankhuwasabha");
+  assert.equal(v("promoterGroup"), "BIG GROUP");
+  assert.equal(v("promoterMW"), 15.5);
+  assert.equal(v("promoterProjects"), 3);
+  assert.ok(v("promoterYears") >= 19);
+});
+
+test("dotted company names and MW-prefixed titles", () => {
+  const f = extractFields("K.B.N.R Isuwa Power Limited is developing the 97.2 MW Isuwa Khola Hydropower Project in Sankhuwasabha. Overall progress 71%.", "x");
+  assert.equal(f.company.value, "K.B.N.R Isuwa Power Limited");
+  assert.equal(f.name.value, "Isuwa Khola Hydropower Project");
+  assert.equal(f.stage.value, "construction");
+});

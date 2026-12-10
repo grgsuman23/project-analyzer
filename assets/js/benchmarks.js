@@ -92,7 +92,18 @@ export const CURVES = {
   yearsToLiquidity: [[3, 90], [5, 65], [7, 40], [9, 20]],
   promoterMW: [[0, 25], [5, 50], [20, 70], [50, 85], [100, 95]],
   promoterYears: [[0, 25], [3, 45], [7, 70], [12, 90]],
+  // surface headrace pipe/canal: long exposed alignments face floods, landslides and rockfall
+  headraceSurfaceKm: [[0.5, 80], [2, 60], [4, 40], [7, 22], [10, 12]],
+  penstockKm: [[0.4, 85], [0.8, 72], [1.2, 58], [2, 35], [3, 18]],
+  // very high head lowers cost but raises pressure, wear and construction difficulty
+  grossHeadRisk: [[200, 75], [500, 70], [700, 55], [850, 38], [1000, 25]],
+  peakingHours: [[0, 45], [2, 62], [4, 78], [6, 90]],
+  monthsLate: [[0, 75], [6, 50], [12, 32], [18, 18], [30, 5]],
 };
+
+// NEA PROR dry-season peak tariff by daily peaking hours (Rs/kWh); non-peak dry hours earn the normal dry rate.
+export const PEAK_RATES = [[1, 8.5], [2, 8.8], [3, 9.4], [4, 10.55]];
+export const HEAD_REFERENCE = { name: "Upper Tamakoshi", head: 822 };
 
 export const PILLARS = [
   { id: "financial", label: "Financial", weight: 25, blurb: "Cost per MW, revenue yield, leverage, interest, DSCR, IRR, payback" },
@@ -134,6 +145,12 @@ export const DEFAULT_SETTINGS = {
   modelYearsCap: 30,
   lockInYears: 3,
   faceValue: 100,
+  dryDays: 182,
+  constructionYears: 3,
+  flagDragHigh: 2,
+  flagDragMedium: 1,
+  flagDragCap: 12,
+  minDrySharePct: 30,
   geo: DEFAULT_GEO,
   pillarWeights: Object.fromEntries(PILLARS.map((p) => [p.id, p.weight])),
 };

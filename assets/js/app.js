@@ -4,6 +4,7 @@ import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js";
 import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js";
 import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js";
 import { buildReport } from "./report.js";
+import { buildSnapshot, snapshotPng } from "./snapshot.js";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -193,8 +194,24 @@ async function handleFiles(files) {
   }
 }
 
-async function fetchUrl(url) {
+const CRAWL_PAGE = /project|progress|about|investor|technical|salient|feature|financ|report|detail|construction|scheme|notice|overview|company/i;
+const CRAWL_PDF = /prospectus|report|rating|rationale|dpr|annual|progress|financial|feasib|salient/i;
+const sameUrl = (a, b) => a.replace(/#.*$/, "").replace(/\/$/, "") === b.replace(/#.*$/, "").replace(/\/$/, "");
+
+async function crawlSite(doc) {
+  const host = new URL(doc.url).hostname;
+  const seen = (u) => project.docs.some((x) => x.url && sameUrl(x.url, u));
+  const links = (doc.links || []).map((l) => ({ ...l, href: l.href.replace(/#.*$/, "") })).filter((l, i, arr) => arr.findIndex((x) => x.href === l.href) === i);
+  const pages = links.filter((l) => !l.pdf && new URL(l.href).hostname === host && CRAWL_PAGE.test(l.href + " " + l.text) && !seen(l.href)).slice(0, 6);
+  const pdfs = links.filter((l) => l.pdf && CRAWL_PDF.test(l.href + " " + l.text) && !seen(l.href)).slice(0, 3);
+  if (!pages.length && !pdfs.length) return;
+  toast(`Reading ${pages.length + pdfs.length} more page(s) from ${host}…`);
+  for (const l of [...pages, ...pdfs]) await fetchUrl(l.href, 1);
+}
+
+async function fetchUrl(url, depth = 0) {
   if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  if (depth > 0 && project.docs.some((x) => x.url && sameUrl(x.url, url))) return;
   const doc = { id: uid(), name: new URL(url).hostname, url, kind: "html", status: "loading", progress: "fetching…" };
   project.docs.push(doc); renderSources();
   try {
@@ -212,6 +229,7 @@ async function fetchUrl(url) {
     if (!project.manual.website && !effectiveData().website && /\/\/[^/]+\/?$/.test(j.url)) project.manual.website = j.url;
   } catch (e) { doc.status = "error"; doc.error = e.message; }
   afterSourcesChange();
+  if (depth === 0 && doc.status === "ok" && doc.links?.length) await crawlSite(doc);
 }
 
 async function runOcr(docId) {
@@ -318,6 +336,20 @@ function recompute() {
   $("#project-sub").textContent = [d.mw && `${d.mw} MW`, d.type, d.district && `${d.district}${a.derived.province ? ", " + a.derived.province : ""}`, d.company].filter(Boolean).join(" · ") || "Add sources, check the extracted figures, then read the score.";
   $("#completeness").textContent = `· ${a.completeness}% of key inputs`;
   renderResults();
+  renderSnapshot();
+}
+
+function snapshotHtml() {
+  const { a, d } = lastAnalysis;
+  const pool = peerPool(project.id);
+  const lib = pool.filter((p) => p.fromLibrary).length;
+  return buildSnapshot({ a, d, pool, docs: project.docs, peerLabel: `${pool.length} Nepali hydropower projects (published figures${lib ? ` + ${lib} from your library` : ""})` });
+}
+function renderSnapshot() {
+  const { a, d } = lastAnalysis;
+  const ready = a.composite !== null && (d.mw || d.name);
+  $("#snapshot-card-wrap").hidden = !ready;
+  if (ready) $("#snapshot-slot").innerHTML = snapshotHtml();
 }
 
 function listHtml(items, kind) {
@@ -338,7 +370,7 @@ function renderResults() {
     body = `
       <div class="hero"><div class="score">${a.composite ?? "—"}<small>/100</small></div>
         <div><span class="verdict ${a.verdict.tone}">${esc(a.verdict.label)}</span>
-        <div class="muted small" style="margin-top:4px">Investable from <b>${s.investableCutoff}</b> · data completeness ${a.completeness}%${a.completeness < s.minCompleteness ? ` (needs ${s.minCompleteness}%)` : ""}</div></div></div>
+        <div class="muted small" style="margin-top:4px">Investable from <b>${s.investableCutoff}</b> · data completeness ${a.completeness}%${a.completeness < s.minCompleteness ? ` (needs ${s.minCompleteness}%)` : ""}${a.drag ? ` · pillar average ${a.baseScore}, red-flag drag −${a.drag}` : ""}</div></div></div>
       ${scoreTrack(a.composite, s)}
       ${a.knockouts.length ? `<div class="ko"><strong>Knock-out${a.knockouts.length > 1 ? "s" : ""} — not investable whatever the score:</strong><ul>${a.knockouts.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
       <h3>Score by pillar</h3>${pillarBars(a.pillars, s.investableCutoff)}
@@ -490,7 +522,7 @@ function renderMethod() {
   const ko = { noPPA: "No signed PPA", takeAndPay: "Take-and-pay PPA", rcodPassed: "RCOD passed, not operating", minDSCRBelow1: "Minimum DSCR below 1.0x", licenceExpired: "Generation licence expired", defaultRating: "Rating at C / D (default)" };
   $("#method").innerHTML = `<div class="method-grid">
     <article class="card"><h2>How the score works</h2>
-      <p class="small">Each project is scored 0–100 on seven pillars. Every pillar is built from measurable indicators (cost per MW, load factor, DSCR, PPA modality, promoter MW, district hazard, entry price…) mapped onto a 0–100 curve calibrated to Nepali hydropower. Red-flag signals found in your documents subtract up to 20 points from their pillar. The overall score is the weighted average of the pillars that have data.</p>
+      <p class="small">Each project is scored 0–100 on seven pillars. Every pillar is built from measurable indicators (cost per MW, load factor, DSCR, PPA modality, promoter MW, district hazard, entry price…) mapped onto a 0–100 curve calibrated to Nepali hydropower. Red-flag signals found in your documents subtract up to 20 points from their pillar. The overall score is the weighted average of the pillars that have data, minus a red-flag drag (${s.flagDragHigh} points per serious flag scoring 20 or less, ${s.flagDragMedium} per other red flag, capped at ${s.flagDragCap}) so that serious risks are not averaged away by strong pillars elsewhere.</p>
       <p class="small"><b>Benchmark:</b> a project is <b>investable at ${s.investableCutoff}+</b> and <b>strong at ${s.strongCutoff}+</b>; ${s.conditionalCutoff}–${s.investableCutoff - 1} is conditional (needs mitigants or price protection); below ${s.conditionalCutoff} is not investable. A ${s.investableCutoff} roughly corresponds to a take-or-pay project at about 21 crore/MW, ~60% load factor, DSCR ~1.3x and equity IRR ~13–14% with an experienced promoter.</p>
       <p class="small"><b>Knock-outs</b> override the score: any one makes a project not investable. The verdict is also marked provisional when fewer than ${s.minCompleteness}% of key inputs are known.</p>
       <p class="small"><b>Red flag</b> = indicator scoring 35 or less · <b>Watch</b> = 36–59 · <b>Strength</b> = 75 or more.</p>
@@ -504,6 +536,7 @@ function renderMethod() {
       ${num("energyHaircutPct", "Energy haircut %")}${num("defaultDryShare", "Dry share if unknown %")}${num("omPct", "O&M % of cost")}${num("omEscalationPct", "O&M escalation %/yr")}${num("insurancePct", "Insurance % of cost")}
       ${num("taxRatePct", "Income tax %")}${num("taxHolidayFull", "Full tax holiday (yrs)", 1)}${num("taxHolidayHalf", "50% tax holiday (yrs)", 1)}
       ${num("royaltyCapEarly", "Capacity royalty Rs/kW (early)")}${num("royaltyEnergyEarlyPct", "Energy royalty % (early)")}${num("royaltyStepYear", "Royalty step-up after year", 1)}${num("royaltyCapLate", "Capacity royalty Rs/kW (later)")}${num("royaltyEnergyLatePct", "Energy royalty % (later)")}
+      ${num("dryDays", "Dry-season days (peak premium)", 1)}${num("minDrySharePct", "Minimum dry-energy share %")}${num("constructionYears", "Construction years (equity phasing)", 1)}${num("flagDragHigh", "Drag per serious red flag")}${num("flagDragMedium", "Drag per other red flag")}${num("flagDragCap", "Maximum red-flag drag")}
       ${num("defaultDebtPct", "Debt % if unknown")}${num("defaultInterestPct", "Interest % if unknown")}${num("defaultTenorYrs", "Loan tenor if unknown (yrs)", 1)}${num("licenceTermYrs", "Generation licence term (yrs)", 1)}${num("modelYearsCap", "Max model years", 1)}${num("lockInYears", "Promoter lock-in after IPO (yrs)", 1)}${num("faceValue", "Face value Rs")}</article>
     <article class="card"><h2>Geographic risk lists</h2><p class="small muted">Comma-separated district names. Edit as new events happen.</p>
       ${[["highHazard", "Recent flood / GLOF damage to hydropower"], ["mountain", "Mountain districts (moderate hazard)"], ["remote", "Remote / logistics-constrained"]].map(([k, l]) => `<label class="small" for="g-${k}"><b>${l}</b></label><textarea id="g-${k}" data-geo="${k}" rows="3">${esc(s.geo[k].join(", "))}</textarea>`).join("")}</article>
@@ -564,11 +597,17 @@ function bind() {
   });
   $("#btn-new").addEventListener("click", () => { if (project.docs.length || Object.keys(project.manual).length) if (!confirm("Start a new analysis? Unsaved changes to the current one will be lost.")) return; project = blankProject(); docText.clear(); pdfBytes.clear(); afterSourcesChange(); });
   $("#btn-save").addEventListener("click", saveToLibrary);
+  $("#btn-snapshot-png").addEventListener("click", async () => {
+    const d = effectiveData();
+    try { toast("Preparing image…"); await snapshotPng($("#snapshot-card"), `${(d.company || d.name || "project").replace(/[^A-Za-z0-9 _.-]/g, "").trim() || "project"} snapshot.png`); }
+    catch (e) { toast(e.message, 4000); }
+  });
+  $("#btn-snapshot-hide").addEventListener("click", () => { const c = $("#snapshot-slot"); c.hidden = !c.hidden; $("#btn-snapshot-hide").textContent = c.hidden ? "Show" : "Hide"; });
   $("#btn-save-team").addEventListener("click", saveToTeam);
   $("#btn-report").addEventListener("click", () => {
     const { a, d } = lastAnalysis;
     const cmp = comparePeers(projectPeerValues(a, d), peerPool(project.id), { type: d.type });
-    $("#report").innerHTML = buildReport({ a, d, peers: cmp, docs: project.docs, evidence: allEvidence() });
+    $("#report").innerHTML = snapshotHtml() + buildReport({ a, d, peers: cmp, docs: project.docs, evidence: allEvidence() });
     setTimeout(() => window.print(), 50);
   });
   // library

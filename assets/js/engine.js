@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, ratingScore, provinceOf } from "./benchmarks.js";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf } from "./benchmarks.js";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;
@@ -59,11 +59,34 @@ export function derive(d, s) {
   out.licenceExpiry = expiry;
   out.licenceYearsAtCOD = cod && expiry ? yearsBetween(cod, expiry) : null;
   out.monthsToRCOD = cod ? yearsBetween(new Date(), cod) * 12 : null;
+  out.energyPerMW = mw && E ? E / mw : null;
+  out.costPerMWm = out.costPerMW !== null ? out.costPerMW * 10 : null; // NPR million per MW
+  out.peakRate = peakRateFor(num(d.peakingHours));
+  out.peakPremiumM = peakPremium(d, s, out.peakRate); // NPR million a year
+  out.revenuePerMWm = mw && E ? ((E * 1e6 * out.avgTariff) / 1e6 + (out.peakPremiumM || 0)) / mw : null;
+  const late = validDate(d.rcodOriginal) && d.stage !== "operating" ? yearsBetween(d.rcodOriginal, new Date()) * 12 : null;
+  out.monthsLate = late !== null && late > 0 ? late : late !== null ? 0 : null;
   out.entryPremium = has(d.entryPrice) ? num(d.entryPrice) / (num(d.faceValue) || s.faceValue) : null;
   if (d.ipoStatus === "listed") out.yearsToLiquidity = 0;
   else if (has(d.yearsToIPO)) out.yearsToLiquidity = num(d.yearsToIPO) + s.lockInYears;
   else out.yearsToLiquidity = null;
   return out;
+}
+
+export function peakRateFor(hours) {
+  if (!hours || hours < 1) return null;
+  let r = null;
+  for (const [h, rate] of PEAK_RATES) if (hours >= h) r = rate;
+  return r;
+}
+// Extra dry-season income from selling peak-hour energy at the peak rate instead of the normal dry rate.
+export function peakPremium(d, s, peakRate) {
+  const mw = num(d.mw), hours = num(d.peakingHours);
+  if (!mw || !hours || !peakRate || (d.type && d.type === "ROR")) return null;
+  const dryRate = num(d.dryRate) ?? s.dryRate;
+  let kWh = mw * 1000 * Math.min(hours, 6) * s.dryDays;
+  if (has(d.dryGWh)) kWh = Math.min(kWh, num(d.dryGWh) * 1e6);
+  return (Math.max(0, peakRate - dryRate) * kWh) / 1e6;
 }
 
 // ---------------------------------------------------------------- financial model
@@ -89,15 +112,19 @@ export function model(d, s, mod = {}) {
   if (dv.licenceYearsAtCOD) years = Math.min(years, Math.floor(dv.licenceYearsAtCOD));
   years = Math.max(5, years - (mod.delayYears || 0));
 
+  const premiumCr = (peakPremium(d, s, peakRateFor(num(d.peakingHours))) || 0) / 10; // NPR crore a year
+  if (premiumCr) notes.push(`Peak-hour premium of Rs ${(premiumCr * 10).toFixed(0)} million a year included (${num(d.peakingHours)} h at Rs ${peakRateFor(num(d.peakingHours))}/kWh over ${s.dryDays} dry days).`);
   const debt = cost * debtPct, equity = cost - debt;
   const pmt = (debt * rate) / (1 - Math.pow(1 + rate, -tenor));
   let bal = debt;
   const dep = cost / years;
   const rows = [];
-  const eqCF = [-equity], prCF = [-cost];
+  // equity and project cost are spent evenly over the construction years before COD
+  const cy = Math.max(1, Math.round(s.constructionYears || 1));
+  const eqCF = Array(cy).fill(-equity / cy), prCF = Array(cy).fill(-cost / cy);
   for (let t = 1; t <= years; t++) {
     const f = 1 + (s.escalationPct / 100) * Math.min(t - 1, s.escalationCount);
-    const revenue = (dryGWh * 1e6 * dryRate * f + wetGWh * 1e6 * wetRate * f) / 1e7;
+    const revenue = (dryGWh * 1e6 * dryRate * f + wetGWh * 1e6 * wetRate * f) / 1e7 + (premiumCr * (1 + (mod.energyAdd || 0)));
     const om = cost * (s.omPct / 100) * Math.pow(1 + s.omEscalationPct / 100, t - 1) + cost * (s.insurancePct / 100);
     const early = t <= s.royaltyStepYear;
     const royalty = (mw * 1000 * (early ? s.royaltyCapEarly : s.royaltyCapLate)) / 1e7 + revenue * ((early ? s.royaltyEnergyEarlyPct : s.royaltyEnergyLatePct) / 100);
@@ -117,7 +144,7 @@ export function model(d, s, mod = {}) {
   let cum = -equity, payback = null;
   for (const r of rows) { const prev = cum; cum += r.equityCF; if (payback === null && cum >= 0) { payback = r.t - 1 + (-prev / r.equityCF); } }
   const entryMult = mod.entryMult || 1;
-  const investorCF = eqCF.map((c, i) => (i === 0 ? c * entryMult : c));
+  const investorCF = eqCF.map((c, i) => (i < cy ? c * entryMult : c));
   return {
     years, cost, debt, equity, notes,
     rev1: rows[0].revenue, ebitda1: rows[0].ebitda,
@@ -192,6 +219,24 @@ export function buildMetrics(d, s, dv, fin) {
   push(metric("technical", "epc", "Construction contracting", 1, d.epcType, { epc: 80, multi: 50, self: 40 }[d.epcType], { epc: "Single EPC", multi: "Multiple packages", self: "Self-managed" }[d.epcType],
     "Single EPC contract transfers interface risk to the contractor.", "Multiple packages / self-managed construction keeps interface and overrun risk with the developer."));
 
+  if (d.headraceType === "tunnel") push(metric("technical", "headrace", "Headrace type", 2, "tunnel", 75, `Tunnel${has(d.headraceKm) ? " · " + fmtN(num(d.headraceKm), " km") : ""}`, "Underground headrace is protected from floods, landslides and rockfall.", ""));
+  else if (["pipe", "canal", "mixed"].includes(d.headraceType)) {
+    const km = num(d.headraceKm);
+    push(metric("technical", "headrace", "Surface headrace", 2, km, km === null ? 40 : interp(CURVES.headraceSurfaceKm, km), `${d.headraceType === "canal" ? "Canal" : "Surface pipe"}${km !== null ? " · " + fmtN(km, " km") : ""}`,
+      "Short surface headrace.", "Long surface headrace (no tunnel) is exposed to floods, landslides and rockfall; check slope protection and insurance."));
+  }
+  push(metric("technical", "penstock", "Penstock length", 1, num(d.penstockKm), interp(CURVES.penstockKm, num(d.penstockKm)), fmtN(num(d.penstockKm), " km", 2),
+    "Short penstock.", "Long surface penstock adds steel cost and exposure to slope failure and rockfall."));
+  if (has(d.grossHead)) push(metric("technical", "head", "Gross head", 1, num(d.grossHead), interp(CURVES.grossHeadRisk, num(d.grossHead)), fmtN(num(d.grossHead), " m", 0),
+    "Head is in a comfortable design range.", "Very high head is technically demanding: high pressure, sediment wear on turbines, complex penstock."));
+  if (type !== "ROR" && has(d.peakingHours)) push(metric("technical", "peaking", "Daily peaking hours", 2, num(d.peakingHours), interp(CURVES.peakingHours, num(d.peakingHours)), fmtN(num(d.peakingHours), " h", 1),
+    `Pondage allows ${num(d.peakingHours)} h of daily peaking${dv.peakPremiumM ? `, worth about Rs ${fmtN(dv.peakPremiumM, " million", 0)} a year extra at the Rs ${dv.peakRate} peak rate` : ""}.`, "Little peaking capability."));
+  if (has(d.txProgressPct) && d.stage !== "operating") {
+    const gap = (num(d.progressPct) ?? 50) - num(d.txProgressPct);
+    push(metric("technical", "txProgress", "Transmission line progress", 2, num(d.txProgressPct), clamp(90 - Math.max(0, gap) * 1.2, 5, 95), `${fmtN(num(d.txProgressPct), "%", 0)} done`,
+      "Evacuation line is keeping pace with the plant.", "Evacuation line is far behind the plant; the project could be ready before it can deliver power."));
+  }
+
   // OFFTAKE & REGULATORY
   const ppaScore = d.ppaStatus === "signed" ? (d.ppaType === "take_or_pay" ? 95 : d.ppaType === "take_and_pay" ? 15 : 70) : d.ppaStatus === "applied" ? 25 : d.ppaStatus === "none" ? 5 : null;
   push(metric("offtake", "ppa", "PPA status & modality", 4, d.ppaStatus, ppaScore,
@@ -210,6 +255,8 @@ export function buildMetrics(d, s, dv, fin) {
     push(metric("offtake", "rcod", "Time to RCOD vs progress", 2, m, sc, m < 0 ? `RCOD passed ${fmtN(-m, " months", 0)} ago` : `${fmtN(m, " months", 0)} left`,
       "Comfortable time left to meet the required COD.", m < 0 ? "Required COD has passed without operation: PPA penalties and extension risk." : "Little time left to meet RCOD at the current pace; PPA penalties possible."));
   }
+  if (dv.monthsLate !== null) push(metric("offtake", "late", "Delay versus original RCOD", 2, dv.monthsLate, interp(CURVES.monthsLate, dv.monthsLate), dv.monthsLate > 0 ? `${fmtN(dv.monthsLate, " months", 0)} late` : "On time",
+    "Within the original RCOD.", "Original RCOD has passed: PPA delay penalties apply and tariff escalation may be lost for the delay period."));
   push(metric("offtake", "fc", "Financial closure", 2, d.fcStatus, d.fcStatus === "yes" ? 90 : d.fcStatus === "no" ? 25 : null, d.fcStatus === "yes" ? `Achieved${d.leadBank ? " (" + d.leadBank + ")" : ""}` : "Not achieved",
     "Debt is committed by a bank consortium.", "Financing is not yet committed."));
   push(metric("offtake", "eia", "EIA / IEE approval", 1, d.eiaStatus, d.eiaStatus === "yes" ? 85 : d.eiaStatus === "no" ? 25 : null, d.eiaStatus === "yes" ? "Approved" : "Pending",
@@ -229,6 +276,8 @@ export function buildMetrics(d, s, dv, fin) {
   const rs = ratingScore(d.rating);
   push(metric("promoter", "rating", "Credit rating / IPO grade", 2, d.rating, rs === null ? null : rs - (d.ratingWatchNeg === "yes" ? 10 : 0), d.rating ? d.rating + (d.ratingWatchNeg === "yes" ? " (watch –ve)" : "") : "—",
     "Credit rating indicates sound fundamentals.", "Credit rating indicates weak fundamentals or elevated default risk."));
+  if (d.promoterHealth) push(metric("promoter", "promoterHealth", "Group companies' financial health", 2, d.promoterHealth, { healthy: 88, mixed: 50, loss: 18 }[d.promoterHealth], { healthy: "Healthy", mixed: "Mixed", loss: "Loss-making" }[d.promoterHealth],
+    "The group's other projects are profitable.", d.promoterNote ? `Weak group track record: ${d.promoterNote}.` : "The group's other hydro companies are loss-making."));
   if (d.litigation === "yes") push(metric("promoter", "litigation", "Litigation / regulatory action", 1, "yes", 20, "Reported", "", "Material litigation or regulatory action reported."));
   else if (d.litigation === "no") push(metric("promoter", "litigation", "Litigation / regulatory action", 1, "no", 80, "None known", "No material litigation known.", ""));
 
@@ -282,6 +331,7 @@ export function analyse(d, settingsIn, evidence = []) {
   const s = mergeSettings(settingsIn);
   const dv = derive(d, s);
   const fin = model(d, s);
+  if (fin) fin.notes.push(`Equity and project cost are assumed to be spent evenly over ${s.constructionYears} construction year(s) before COD.`);
   const entryMult = dv.entryPremium || 1;
   const finWithEntry = fin ? model(d, s, { entryMult }) : null;
   const metrics = buildMetrics(d, s, dv, finWithEntry);
@@ -296,7 +346,11 @@ export function analyse(d, settingsIn, evidence = []) {
   });
   const avail = pillars.filter((p) => p.score !== null);
   const wSum = avail.reduce((a, p) => a + p.weight, 0);
-  const composite = wSum ? Math.round(avail.reduce((a, p) => a + p.score * p.weight, 0) / wSum) : null;
+  const base = wSum ? avail.reduce((a, p) => a + p.score * p.weight, 0) / wSum : null;
+  // serious red flags should not be averaged away by strong pillars elsewhere
+  const flagMetrics = metrics.filter((m) => m.score <= 35 && m.bad);
+  const drag = Math.min(s.flagDragCap, flagMetrics.reduce((a, m) => a + (m.score <= 20 ? s.flagDragHigh : s.flagDragMedium), 0));
+  const composite = base === null ? null : Math.max(0, Math.round(base - drag));
   // completeness = share of the core inputs present
   const core = ["mw", "type", "district", "energyGWh", "dryGWh", "costCr", "debtPct", "interestPct", "ppaStatus", "ppaType", "rcod", "stage", "fcStatus", "substationStatus", "promoterMW", "promoterDelays", "genLicenceDate", "entryPrice"];
   const present = core.filter((k) => d[k] !== undefined && d[k] !== null && d[k] !== "").length;
@@ -324,7 +378,7 @@ export function analyse(d, settingsIn, evidence = []) {
     return { ...sc, equityIRR: r1(m.equityIRR), investorIRR: r1(m.investorIRR), minDSCR: r2(m.minDSCR), avgDSCR: r2(m.avgDSCR), payback: r1(m.payback) };
   }) : [];
   return {
-    settings: s, derived: dv, fin: finWithEntry, metrics, pillars, composite, completeness, knockouts: ko, verdict,
+    settings: s, derived: dv, fin: finWithEntry, metrics, pillars, composite, baseScore: base === null ? null : Math.round(base), drag, completeness, knockouts: ko, verdict,
     strengths, redFlags, watch, scenarios,
     assumptions: [...dv.assumptions, ...(fin ? fin.notes : ["Financial model needs capacity, annual energy and project cost."])],
   };
