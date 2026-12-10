@@ -81,7 +81,8 @@ export function extractFields(rawText, source = "document") {
   };
 
   // capacity
-  let h = after(text, /(installed|plant|project|total|generating)\s+capacity/i, /([\d,]+(?:\.\d+)?)[\s-]*(MW|megawatts?)\b/i, 80);
+  let h = after(text, /(installed|plant|generating)\s+capacity|project(?:'s)?\s+capacity/i, /([\d,]+(?:\.\d+)?)[\s-]*(MW|megawatts?)\b/i, 50);
+  if (h && /combined|cumulative|these|together|total/i.test(h.snippet)) h = null; // corridor / portfolio totals, not this project
   if (h) set("mw", parseFloat(h.match[1].replace(/,/g, "")), h.snippet, "high");
   else {
     // most frequent MW figure; ties go to the one mentioned first (headline / opening paragraph)
@@ -111,7 +112,9 @@ export function extractFields(rawText, source = "document") {
   const GWH = String.raw`([\d,]+(?:\.\d+)?)\s*(GWh|gigawatt[- ]hours?|million\s+units|MWh)`;
   const toGWh = (n, u) => { let v = parseFloat(n.replace(/,/g, "")); if (/mwh/i.test(u)) v /= 1000; return v; };
   if (!out.energyGWh) {
-    const m = text.match(new RegExp(GWH + String.raw`[^.]{0,50}?(annual|per\s+year|a\s+year|yearly|each\s+year)`, "i"));
+    // prefer the precise figure (e.g. 185.62) over a rounded headline ("more than 185 GWh")
+    const ms = [...text.matchAll(new RegExp(GWH + String.raw`[^.]{0,50}?(annual|per\s+year|a\s+year|yearly|each\s+year)`, "gi"))];
+    const m = ms.find((x) => x[1].includes(".")) || ms[0];
     if (m) set("energyGWh", toGWh(m[1], m[2]), snippetAt(text, m.index), "medium");
   }
   h = after(text, /dry[\s-]+(season\s+)?(energy|generation|output)/i, new RegExp(GWH, "i"), 80);

@@ -72,7 +72,7 @@ test("evidence scan", () => {
 });
 
 test("news-style prose (Mid-Chameliya article)", () => {
-  const news = `Rs 6.23 Billion Investment. Once completed, Mid-Chameliya will add 28.30 MW to Nepal&#x27;s electricity system. Kathmandu — A 28.30-megawatt hydropower project planned on the Chameliya River in Darchula is moving closer. It will generate 185.62 gigawatt-hours of electricity annually. Of the total projected generation, 118.52 GWh, or nearly 64 percent, will be produced during the wet season. The remaining 67.10 GWh, or about 36 percent, is expected during the dry season. The project has an estimated investment requirement of Rs 6.24 billion. The 40 MW Upper Chameliya Hydropower Project lies upstream, while the 30 MW Chameliya project lies downstream. Related: 98.3 MW plant.`;
+  const news = `Rs 6.23 Billion Investment. Once completed, Mid-Chameliya will add 28.30 MW to Nepal&#x27;s electricity system and could contribute more than 185 GWh of energy annually. Kathmandu — A 28.30-megawatt hydropower project planned on the Chameliya River in Darchula is moving closer. It will generate 185.62 gigawatt-hours of electricity annually. Of the total projected generation, 118.52 GWh, or nearly 64 percent, will be produced during the wet season. The remaining 67.10 GWh, or about 36 percent, is expected during the dry season. The project has an estimated investment requirement of Rs 6.24 billion. The 40 MW Upper Chameliya Hydropower Project lies upstream, while the 30 MW Chameliya project lies downstream. That would take the total capacity of these three projects along the river to about 98.30 MW. Related: 98.3 MW plant.`;
   const f = extractFields(news, "news");
   assert.equal(f.mw.value, 28.3);
   assert.equal(f.energyGWh.value, 185.62);
