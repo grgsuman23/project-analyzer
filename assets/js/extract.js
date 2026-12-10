@@ -1,0 +1,267 @@
+// Regex-first field extraction from prospectus / DPR / rating rationale / website text.
+// Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js";
+
+const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+export function normalise(text) {
+  return String(text || "")
+    .replace(/ /g, " ")
+    .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    .replace(/[–—]/g, "-")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\r/g, "");
+}
+
+// "Rs. 6,240,000,000" | "NPR 6.24 billion" | "Rs 624 crore" | "Rs. 6.24 Arba" | "Rs. 62.4 Crores" -> crore
+export function moneyToCrore(numStr, unit) {
+  const n = parseFloat(String(numStr).replace(/,/g, ""));
+  if (!isFinite(n)) return null;
+  const u = (unit || "").toLowerCase();
+  if (/arba|billion|bn/.test(u)) return n * 100;
+  if (/crore|cr/.test(u)) return n;
+  if (/million|mn/.test(u)) return n / 10;
+  if (/lakh|lac/.test(u)) return n / 100;
+  if (/kharba/.test(u)) return n * 10000;
+  return n >= 1e7 ? n / 1e7 : null; // bare rupees
+}
+
+const MONEY = /(?:rs\.?|npr|nrs\.?)\s*([\d,]+(?:\.\d+)?)\s*(arba|billion|bn|crores?|cr\.?|million|mn|lakhs?|lacs?|kharba)?/i;
+
+// Bikram Sambat -> approximate Gregorian (Baisakh 1 ~ 14 April). Good to a few days; flagged as approximate.
+export function bsToAd(y, m, d) {
+  const base = new Date(Date.UTC(y - 57, 3, 14));
+  base.setUTCDate(base.getUTCDate() + Math.round((m - 1) * 30.44) + (d - 1));
+  return base.toISOString().slice(0, 10);
+}
+
+export function parseDate(str) {
+  if (!str) return null;
+  const s = str.trim();
+  let m = s.match(/\b(20[0-9]{2})[\/.\-](\d{1,2})[\/.\-](\d{1,2})\b/);
+  if (m) {
+    const y = +m[1], mo = +m[2], d = +m[3];
+    if (y >= 2060 && y <= 2100) return { iso: bsToAd(y, mo, d), bs: true }; // BS year
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return { iso: `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, bs: false };
+  }
+  m = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})[,.]?\s+(20\d{2})\b/);
+  if (m && MONTHS[m[2].slice(0, 3).toLowerCase()] !== undefined) return { iso: new Date(Date.UTC(+m[3], MONTHS[m[2].slice(0, 3).toLowerCase()], +m[1])).toISOString().slice(0, 10), bs: false };
+  m = s.match(/\b([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\b/);
+  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()] !== undefined) return { iso: new Date(Date.UTC(+m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], +m[2])).toISOString().slice(0, 10), bs: false };
+  return null;
+}
+const DATE_RX = /(20[0-9]{2}[\/.\-]\d{1,2}[\/.\-]\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}[,.]?\s+20\d{2}|[A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d{2})/;
+
+function snippetAt(text, idx, len = 90) {
+  const a = Math.max(0, idx - len), b = Math.min(text.length, idx + len);
+  return text.slice(a, b).replace(/\s+/g, " ").trim();
+}
+
+// Find a label, then the first value matching valueRx within `win` characters after it.
+function after(text, labelRx, valueRx, win = 160) {
+  const re = new RegExp(labelRx.source, labelRx.flags.includes("g") ? labelRx.flags : labelRx.flags + "g");
+  let m;
+  while ((m = re.exec(text))) {
+    const start = m.index + m[0].length;
+    const chunk = text.slice(start, start + win);
+    const v = chunk.match(valueRx);
+    if (v) return { match: v, index: start + v.index, snippet: snippetAt(text, m.index, 110) };
+  }
+  return null;
+}
+
+export function extractFields(rawText, source = "document") {
+  const text = normalise(rawText);
+  const out = {};
+  const set = (id, value, snippet, conf = "medium") => {
+    if (value === null || value === undefined || value === "" || (typeof value === "number" && !isFinite(value))) return;
+    if (out[id]) return;
+    out[id] = { value, snippet, source, confidence: conf };
+  };
+
+  // capacity
+  let h = after(text, /(installed|plant|project|total|generating)\s+capacity/i, /([\d,]+(?:\.\d+)?)\s*(MW|megawatt)/i, 80);
+  if (h) set("mw", parseFloat(h.match[1].replace(/,/g, "")), h.snippet, "high");
+  else {
+    const all = [...text.matchAll(/([\d]+(?:\.\d+)?)\s*(?:MW|megawatt)\b/gi)].map((m) => parseFloat(m[1])).filter((v) => v > 0.5 && v < 2000);
+    if (all.length) { const freq = {}; all.forEach((v) => (freq[v] = (freq[v] || 0) + 1)); const best = Object.entries(freq).sort((a, b) => b[1] - a[1])[0]; set("mw", parseFloat(best[0]), `Most frequent MW figure in ${source}`, "low"); }
+  }
+
+  // name
+  const nm = text.match(/([A-Z][A-Za-z\- ]{2,50}?(?:Khola|Nadi|River|Gad|Gadh)?\s*(?:Hydro[- ]?electric|Hydropower|Small Hydropower|HEP|HPP)\s*(?:Project)?)/);
+  if (nm) set("name", nm[1].trim().replace(/\s+/g, " "), snippetAt(text, nm.index), "low");
+  const co = text.match(/([A-Z][A-Za-z&\- ]{2,60}?(?:Hydropower|Hydro Power|Jalvidyut|Jal Vidyut|Energy|Power|Urja)\s+(?:Company\s+)?(?:Limited|Ltd\.?|Pvt\.? Ltd\.?|Private Limited))/);
+  if (co) set("company", co[1].trim().replace(/\s+/g, " "), snippetAt(text, co.index), "medium");
+
+  // type
+  if (/peaking\s+run[- ]of[- ](the[- ])?river|\bPROR\b|semi[- ]reservoir|daily\s+pondage/i.test(text)) set("type", "PROR", "Mentions peaking / semi-reservoir", "medium");
+  else if (/\bstorage\s+(type|project|hydro)|reservoir[- ]based|reservoir type/i.test(text)) set("type", "Storage", "Mentions storage / reservoir", "medium");
+  else if (/run[- ]of[- ](the[- ])?river|\bRoR\b/i.test(text)) set("type", "ROR", "Mentions run-of-river", "medium");
+
+  // energy
+  h = after(text, /(annual|average annual|net|contract|saleable|deemed|total)\s+(contract\s+)?(energy|generation)/i, /([\d,]+(?:\.\d+)?)\s*(GWh|gigawatt|MWh)/i, 100);
+  if (h) { let v = parseFloat(h.match[1].replace(/,/g, "")); if (/mwh/i.test(h.match[2])) v /= 1000; set("energyGWh", v, h.snippet, "high"); }
+  h = after(text, /dry\s+(season\s+)?(energy|generation)/i, /([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i, 80);
+  if (h) { let v = parseFloat(h.match[1].replace(/,/g, "")); if (/mwh/i.test(h.match[2])) v /= 1000; set("dryGWh", v, h.snippet, "high"); }
+  if (!out.dryGWh) {
+    h = after(text, /dry\s+(season\s+)?(energy|generation)/i, /(\d{1,2}(?:\.\d+)?)\s*%/, 80);
+    if (h && out.energyGWh) set("dryGWh", (out.energyGWh.value * parseFloat(h.match[1])) / 100, h.snippet, "medium");
+  }
+
+  // technical
+  h = after(text, /(gross|rated|net)\s+head/i, /([\d,]+(?:\.\d+)?)\s*(m\b|meters?|metres?)/i, 60);
+  if (h) set("grossHead", parseFloat(h.match[1].replace(/,/g, "")), h.snippet);
+  h = after(text, /design\s+(discharge|flow)/i, /([\d,]+(?:\.\d+)?)\s*(m3\/s|m³\/s|cumecs?|m3\/sec)/i, 60);
+  if (h) set("designDischarge", parseFloat(h.match[1].replace(/,/g, "")), h.snippet);
+  h = after(text, /(overall|physical|construction|project)\s+(construction\s+)?progress/i, /(\d{1,3}(?:\.\d+)?)\s*%/, 80);
+  if (h && parseFloat(h.match[1]) <= 100) set("progressPct", parseFloat(h.match[1]), h.snippet);
+  const tl = text.match(/([\d]+(?:\.\d+)?)\s*(?:km|kilomet\w*)[- ]?(?:long\s+)?(?:\d{2,3}\s*kV\s+)?(?:double[- ]circuit\s+|single[- ]circuit\s+)?transmission\s+line/i);
+  if (tl) set("txLineKm", parseFloat(tl[1]), snippetAt(text, tl.index));
+  h = after(text, /transmission\s+line/i, /([\d]+(?:\.\d+)?)\s*(km|kilomet)/i, 90);
+  if (h) set("txLineKm", parseFloat(h.match[1]), h.snippet);
+  const ss = text.match(/([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:\d{2,3}\s*kV\s+)?sub[- ]?station/);
+  if (ss && !/^(the|a|an|nea|new|proposed|existing|this|grid)$/i.test(ss[1].split(" ")[0])) set("substation", ss[1], snippetAt(text, ss.index));
+  if (/sub[- ]?station[^.]{0,80}(under construction|being constructed|yet to be (built|completed|constructed))/i.test(text)) set("substationStatus", "under_construction", (text.match(/sub[- ]?station[^.]{0,80}(under construction|being constructed|yet to be (built|completed|constructed))/i) || [""])[0]);
+  else if (/sub[- ]?station[^.]{0,60}(proposed|planned|not yet started)/i.test(text)) set("substationStatus", "planned", (text.match(/sub[- ]?station[^.]{0,60}(proposed|planned|not yet started)/i) || [""])[0]);
+  const epc = text.match(/(EPC|turnkey)\s+(contract|contractor|basis)/i);
+  if (epc) set("epcType", "epc", snippetAt(text, epc.index), "low");
+  const cont = after(text, /(civil|main|EPC)\s+contractor\s*(is|:|-)?/i, /([A-Z][A-Za-z&.,\- ]{3,60}?(?:Ltd\.?|Limited|Company|Co\.|Corporation|JV|Group))/, 80);
+  if (cont) set("epcContractor", cont.match[1].trim(), cont.snippet, "low");
+
+  // district / river
+  const dcount = {};
+  const allNames = [...ALL_DISTRICTS, ...Object.keys(DISTRICT_ALIASES)];
+  for (const dn of allNames) {
+    const re = new RegExp(`\\b${dn.replace(/ /g, "\\s+")}\\b`, "g");
+    const c = (text.match(re) || []).length;
+    if (c) { const canon = DISTRICT_ALIASES[dn] || dn; dcount[canon] = (dcount[canon] || 0) + c; }
+  }
+  const dbest = Object.entries(dcount).sort((a, b) => b[1] - a[1])[0];
+  if (dbest && !["Kathmandu", "Lalitpur"].includes(dbest[0]) || (dbest && Object.keys(dcount).length === 1)) set("district", dbest[0], `Mentioned ${dbest[1]}× in ${source}`, "medium");
+  else if (dbest) { const alt = Object.entries(dcount).filter(([k]) => !["Kathmandu", "Lalitpur"].includes(k)).sort((a, b) => b[1] - a[1])[0]; if (alt) set("district", alt[0], `Mentioned ${alt[1]}× in ${source}`, "low"); }
+  const rv = text.match(/\b(?:on|of|from)\s+(?:the\s+)?([A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s(?:River|Khola|Nadi|Gad))/);
+  if (rv) set("river", rv[1], snippetAt(text, rv.index), "medium");
+
+  // cost & financing
+  h = after(text, /(total|estimated|revised)?\s*project\s+cost|cost\s+of\s+the\s+project|total\s+(investment|cost)/i, MONEY, 140);
+  if (h) set("costCr", moneyToCrore(h.match[1], h.match[2]), h.snippet, "high");
+  h = text.match(/(debt\s*(?:to|[:\/-])?\s*equity|D\s*[:\/]\s*E)\s*(ratio)?\s*(of)?\s*[:\-]?\s*(\d{2}(?:\.\d+)?)\s*[:\/]\s*(\d{2}(?:\.\d+)?)/i);
+  if (h) set("debtPct", parseFloat(h[4]), snippetAt(text, h.index), "high");
+  else {
+    const dp = text.match(/(\d{2}(?:\.\d+)?)\s*(?:%|percent)\s*(?:of the (?:total )?(?:project )?cost\s*)?(?:is |will be |to be )?(?:financed |funded )?(?:through|by|as)\s+(?:bank\s+)?(?:debt|loan)/i);
+    if (dp) set("debtPct", parseFloat(dp[1]), snippetAt(text, dp.index), "medium");
+  }
+  h = after(text, /interest\s+rate/i, /(\d{1,2}(?:\.\d+)?)\s*%/, 80);
+  if (h && parseFloat(h.match[1]) < 20) set("interestPct", parseFloat(h.match[1]), h.snippet);
+  h = after(text, /(loan\s+)?(tenure|tenor|repayment\s+period)/i, /(\d{1,2})\s*years?/i, 60);
+  if (h) set("tenorYrs", parseFloat(h.match[1]), h.snippet, "low");
+  h = after(text, /\b(equity\s+)?IRR\b|internal\s+rate\s+of\s+return/i, /(\d{1,2}(?:\.\d+)?)\s*%/, 60);
+  if (h) set("claimedEquityIRR", parseFloat(h.match[1]), h.snippet, "low");
+  h = after(text, /payback\s+period/i, /(\d{1,2}(?:\.\d+)?)\s*years?/i, 50);
+  if (h) set("claimedPayback", parseFloat(h.match[1]), h.snippet);
+  if (/(revised|escalat\w*|increased?)\s+(the\s+)?(project\s+)?cost|cost\s+overrun|cost\s+(has\s+)?(escalated|increased)/i.test(text)) set("costOverrun", "yes", (text.match(/[^.]{0,80}(revised|escalat\w*|increased?)\s+(the\s+)?(project\s+)?cost[^.]{0,80}|[^.]{0,80}cost\s+overrun[^.]{0,80}/i) || [""])[0], "low");
+  const fc = text.match(/(achieved|completed|reached|concluded|secured)\s+(the\s+)?financial\s+(closure|close|management)|financial\s+(closure|close|management)\s+(has been |was |is )?(achieved|completed|reached|concluded|secured|done)/i);
+  if (fc) set("fcStatus", "yes", snippetAt(text, fc.index), "high");
+  const lb = text.match(/(?:led by|lead bank[:\s]+|consortium of [^.]{0,40}? led by)\s*([A-Z][A-Za-z ]{2,40}?Bank(?: Limited| Ltd\.?)?)/);
+  if (lb) set("leadBank", lb[1].trim(), snippetAt(text, lb.index));
+
+  // PPA & licences
+  if (/take[- ]and[- ]pay/i.test(text) && !/take[- ]or[- ]pay/i.test(text)) set("ppaType", "take_and_pay", (text.match(/[^.]{0,80}take[- ]and[- ]pay[^.]{0,80}/i) || [""])[0], "medium");
+  else if (/take[- ]or[- ]pay/i.test(text)) set("ppaType", "take_or_pay", (text.match(/[^.]{0,80}take[- ]or[- ]pay[^.]{0,80}/i) || [""])[0], "medium");
+  const ppaSigned = text.match(/(power\s+purchase\s+agreement|\bPPA\b)[^.]{0,120}?(signed|concluded|executed|entered)|(signed|concluded|executed|entered into)\s+(a|the)?\s*(power\s+purchase\s+agreement|\bPPA\b)/i);
+  const ppaAwait = text.match(/(awaiting|applied for|pending)\s+(the\s+)?(power\s+purchase\s+agreement|\bPPA\b)|(power\s+purchase\s+agreement|\bPPA\b)\s+(is\s+)?(yet to be|pending|not yet)/i);
+  if (ppaSigned) set("ppaStatus", "signed", snippetAt(text, ppaSigned.index), "high");
+  else if (ppaAwait) set("ppaStatus", "applied", snippetAt(text, ppaAwait.index), "medium");
+  h = after(text, /(power\s+purchase\s+agreement|\bPPA\b)[^.]{0,40}?(signed|concluded|executed|dated|date)\s*(on|:)?/i, DATE_RX, 60);
+  if (h) { const dt = parseDate(h.match[1]); if (dt) set("ppaDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
+  h = after(text, /dry\s+season[^.]{0,40}?(rate|tariff|price)?/i, /(?:rs\.?|npr)?\s*(\d{1,2}\.\d{1,2})\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)/i, 80);
+  if (h && parseFloat(h.match[1]) > 4 && parseFloat(h.match[1]) < 20) set("dryRate", parseFloat(h.match[1]), h.snippet);
+  h = after(text, /(wet|rainy|monsoon)\s+season[^.]{0,40}?(rate|tariff|price)?/i, /(?:rs\.?|npr)?\s*(\d{1,2}\.\d{1,2})\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)/i, 80);
+  if (h && parseFloat(h.match[1]) > 2 && parseFloat(h.match[1]) < 15) set("wetRate", parseFloat(h.match[1]), h.snippet);
+  h = after(text, /\bR\.?\s?COD\b|required\s+commercial\s+operation\s+date|(scheduled|expected|targeted)\s+(commercial\s+operation|COD)/i, DATE_RX, 80);
+  if (h) { const dt = parseDate(h.match[1]); if (dt) set("rcod", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
+  h = after(text, /generation\s+licen[cs]e[^.]{0,60}?(issued|obtained|received|dated|granted)\s*(on|:)?/i, DATE_RX, 60);
+  if (h) { const dt = parseDate(h.match[1]); if (dt) set("genLicenceDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
+  h = after(text, /generation\s+licen[cs]e[^.]{0,80}?(valid|validity|expir\w*)\s*(up\s*to|till|until|on|:)?/i, DATE_RX, 60);
+  if (h) { const dt = parseDate(h.match[1]); if (dt) set("genLicenceExpiry", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
+  if (/\b(EIA|IEE|environmental impact assessment|initial environmental examination)\b[^.]{0,80}(approved|approval (was )?(granted|obtained|received))/i.test(text)) set("eiaStatus", "yes", (text.match(/[^.]{0,40}\b(EIA|IEE)\b[^.]{0,80}approv\w+[^.]{0,40}/i) || [""])[0]);
+  if (/land\s+acquisition[^.]{0,60}(completed|complete|done)/i.test(text)) set("landStatus", "done", (text.match(/land\s+acquisition[^.]{0,60}/i) || [""])[0]);
+  else if (/land\s+acquisition[^.]{0,60}(ongoing|in progress|pending|remaining)/i.test(text)) set("landStatus", "partial", (text.match(/land\s+acquisition[^.]{0,60}/i) || [""])[0]);
+
+  // stage
+  if (/commercial\s+operation\s+(started|commenced|began)|in\s+commercial\s+operation|has\s+been\s+in\s+operation/i.test(text)) set("stage", "operating", "Mentions commercial operation started", "low");
+  else if (/under\s+construction|construction\s+(work\s+)?(is\s+)?(ongoing|in progress)/i.test(text)) set("stage", "construction", "Mentions construction in progress", "low");
+
+  // rating
+  const rt = text.match(/\[?ICRANP(?:-IR)?\]?\s*(?:IPO\s+Grade\s*[1-5][+-]?|L?(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|CARE[- ]NP\s*(?:IPO\s+Grade\s*[1-5][+-]?|(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|IPO\s+Grade\s*[1-5][+-]?/i);
+  if (rt) set("rating", rt[0].replace(/\s+/g, " ").trim(), snippetAt(text, rt.index), "high");
+  if (/watch\s+with\s+negative/i.test(text)) set("ratingWatchNeg", "yes", (text.match(/[^.]{0,60}watch\s+with\s+negative[^.]{0,40}/i) || [""])[0]);
+
+  // investment
+  h = after(text, /face\s+value|par\s+value/i, /(?:rs\.?|npr)\s*(\d{2,4})/i, 40);
+  if (h) set("faceValue", parseFloat(h.match[1]), h.snippet);
+
+  return out;
+}
+
+// ---------------------------------------------------------------- evidence scan
+// Phrases that should change an analyst's view. kind flag/strength, pillar, severity.
+export const EVIDENCE_RULES = [
+  { id: "curtail", rx: /contingency|curtail\w*|spill(age|ed)?\s+of\s+(power|energy|electricity)|load\s+(shedding|reduction)\s+by\s+NEA/i, kind: "flag", pillar: "technical", severity: "high", label: "Curtailment / contingency mentioned" },
+  { id: "tnp", rx: /take[- ]and[- ]pay/i, kind: "flag", pillar: "offtake", severity: "high", label: "Take-and-pay PPA mentioned" },
+  { id: "overrun", rx: /cost\s+overrun|revised\s+(project\s+)?cost|cost\s+(has\s+)?(escalated|increased)/i, kind: "flag", pillar: "financial", severity: "medium", label: "Cost overrun / revision" },
+  { id: "rights", rx: /right\s*s?\s+shares?\s+(issue|offering)|issue\s+(of\s+)?right\s*s?\s+shares?/i, kind: "flag", pillar: "investment", severity: "medium", label: "Rights share issue (dilution / funding gap)" },
+  { id: "codext", rx: /(extension|extended|extend)\s+(of\s+)?(the\s+)?(R\.?COD|commercial\s+operation\s+date|COD)|(R\.?COD|COD)\s+(has\s+been\s+|was\s+)?extended/i, kind: "flag", pillar: "offtake", severity: "high", label: "COD extension" },
+  { id: "hazard", rx: /(flood|glof|landslide|debris\s+flow|avalanche)[^.]{0,60}(damag\w*|destroy\w*|swept|washed)/i, kind: "flag", pillar: "location", severity: "high", label: "Flood / landslide damage" },
+  { id: "local", rx: /local\s+(obstruction|protest|dispute|opposition)|obstruct\w*\s+by\s+locals?|compensation\s+dispute/i, kind: "flag", pillar: "location", severity: "medium", label: "Local obstruction / disputes" },
+  { id: "litig", rx: /writ\s+petition|supreme\s+court|litigation|sub[- ]judice|court\s+case/i, kind: "flag", pillar: "promoter", severity: "medium", label: "Litigation" },
+  { id: "fx", rx: /foreign\s+currency\s+(loan|denominated|risk)|(usd|dollar)[- ]denominated|unhedged/i, kind: "flag", pillar: "financial", severity: "medium", label: "Foreign-currency exposure" },
+  { id: "penalty", rx: /short\s+supply\s+penalty|delay\s+penalty|liquidated\s+damages|penalt(y|ies)\s+(imposed|charged|levied)/i, kind: "flag", pillar: "offtake", severity: "medium", label: "PPA penalties" },
+  { id: "landpend", rx: /land\s+acquisition[^.]{0,60}(pending|remaining|not\s+(yet\s+)?completed)|forest\s+(land|clearance)[^.]{0,60}(pending|awaited|not\s+yet)/i, kind: "flag", pillar: "offtake", severity: "medium", label: "Land / forest clearance pending" },
+  { id: "watchneg", rx: /watch\s+with\s+negative|negative\s+outlook|downgrad\w+/i, kind: "flag", pillar: "promoter", severity: "high", label: "Negative rating action" },
+  { id: "going", rx: /going\s+concern|default(ed)?\s+on|overdue\s+(loan|interest)|restructur\w+\s+(of\s+)?(the\s+)?loan/i, kind: "flag", pillar: "financial", severity: "high", label: "Going-concern / debt servicing stress" },
+  { id: "related", rx: /related\s+part(y|ies)\s+(transaction|contract|loan)/i, kind: "flag", pillar: "promoter", severity: "medium", label: "Related-party transactions" },
+  { id: "top", rx: /take[- ]or[- ]pay/i, kind: "strength", pillar: "offtake", severity: "medium", label: "Take-or-pay PPA mentioned" },
+  { id: "insured", rx: /(contractor'?s?\s+all\s+risk|\bCAR\b\s+(policy|insurance)|insurance\s+(cover|policy|claim)|insured\s+(against|with))/i, kind: "strength", pillar: "location", severity: "medium", label: "Insurance cover" },
+  { id: "breakthrough", rx: /tunnel\s+break[- ]?through|test\s+generation|synchroni[sz]ed\s+(with|to)\s+(the\s+)?(national\s+)?grid/i, kind: "strength", pillar: "technical", severity: "medium", label: "Construction milestone (breakthrough / test generation)" },
+  { id: "export", rx: /export\w*\s+(to\s+)?(india|bangladesh)/i, kind: "strength", pillar: "offtake", severity: "medium", label: "Export market access" },
+  { id: "upgrade", rx: /rating\s+upgrad\w+|upgraded\s+(the\s+)?(issuer\s+)?rating|positive\s+outlook/i, kind: "strength", pillar: "promoter", severity: "medium", label: "Positive rating action" },
+];
+
+export function scanEvidence(rawText, source = "document", maxPerRule = 2) {
+  const text = normalise(rawText);
+  const out = [];
+  for (const r of EVIDENCE_RULES) {
+    const re = new RegExp(r.rx.source, "gi");
+    let m, n = 0;
+    while ((m = re.exec(text)) && n < maxPerRule) {
+      out.push({ rule: r.id, kind: r.kind, pillar: r.pillar, severity: r.severity, label: r.label, snippet: snippetAt(text, m.index, 120), source, confirmed: true });
+      n++;
+      re.lastIndex = m.index + 400; // skip ahead so we don't take the same sentence twice
+    }
+  }
+  return out;
+}
+
+// Merge extracted fields from several sources: higher confidence wins, then earlier source.
+export function mergeExtractions(list) {
+  const rank = { high: 3, medium: 2, low: 1 };
+  const merged = {};
+  for (const ex of list) for (const [k, v] of Object.entries(ex)) if (!merged[k] || rank[v.confidence] > rank[merged[k].confidence]) merged[k] = v;
+  return merged;
+}
+
+export function searchLinks(name, company) {
+  const q = encodeURIComponent;
+  const n = (name || company || "").trim();
+  if (!n) return [];
+  return [
+    { label: "Prospectus / project report (PDF)", url: `https://www.google.com/search?q=${q(`"${n}" prospectus OR "project report" filetype:pdf`)}` },
+    { label: "Credit rating (ICRA Nepal / CARE Nepal)", url: `https://www.google.com/search?q=${q(`"${n}" (ICRA Nepal OR "CARE Ratings Nepal") rating`)}` },
+    { label: "News (ShareSansar, Merolagani, Kathmandu Post)", url: `https://www.google.com/search?q=${q(`"${n}" hydropower (site:sharesansar.com OR site:merolagani.com OR site:kathmandupost.com)`)}` },
+    { label: "PPA / NEA / DoED status", url: `https://www.google.com/search?q=${q(`"${n}" (PPA OR "generation licence" OR RCOD) NEA DoED`)}` },
+    { label: "Promoter group track record", url: `https://www.google.com/search?q=${q(`"${company || n}" promoter hydropower projects operating`)}` },
+    { label: "Floods / disputes / delays", url: `https://www.google.com/search?q=${q(`"${n}" (flood OR damaged OR obstruction OR delay OR "cost overrun")`)}` },
+  ];
+}

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hydropower Project Analyzer · Samvardhan Capital</title>
+  <meta name="description" content="Strengths, red flags, peer comparison and an investability score for Nepali hydropower projects.">
+  <meta name="theme-color" content="#0C4DA1">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/icon.svg" alt="" width="34" height="34">
+      <div>
+        <div class="brand-name">Samvardhan Capital Management</div>
+        <div class="brand-sub">Hydropower Project Analyzer</div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-view="analyse" class="active">Analyse</button>
+      <button role="tab" data-view="library">Library &amp; compare</button>
+      <button role="tab" data-view="peers">Peers</button>
+      <button role="tab" data-view="method">Method &amp; settings</button>
+    </nav>
+  </header>
+
+  <main id="app">
+    <!-- ANALYSE -->
+    <section id="view-analyse" class="view active">
+      <div class="toolbar">
+        <div>
+          <h1 id="project-title">New analysis</h1>
+          <p class="muted" id="project-sub">Add sources, check the extracted figures, then read the score.</p>
+        </div>
+        <div class="toolbar-actions">
+          <button class="btn ghost" id="btn-new">New</button>
+          <button class="btn ghost" id="btn-save">Save to library</button>
+          <button class="btn ghost" id="btn-save-team" title="Needs a team key (Method & settings)">Save to team</button>
+          <button class="btn primary" id="btn-report">Client report</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="col">
+          <article class="card" id="card-sources">
+            <h2><span class="step">1</span> Sources</h2>
+            <p class="muted small">Upload prospectus, DPR, rating rationale or annual report PDFs; fetch the project website, a report link or news; or paste text. Every figure keeps a link to where it came from.</p>
+            <label class="drop" id="drop">
+              <input type="file" id="file-input" accept=".pdf,.txt,.html,.htm" multiple hidden>
+              <strong>Drop PDFs here</strong> or <span class="link">choose files</span>
+              <span class="muted small">Prospectus · DPR / project report · ICRA / CARE rating · annual report</span>
+            </label>
+            <div class="row">
+              <input type="url" id="url-input" placeholder="Project website, report PDF link, rating rationale or news URL">
+              <button class="btn" id="btn-fetch">Fetch</button>
+            </div>
+            <details class="paste">
+              <summary>Paste text instead</summary>
+              <textarea id="paste-input" rows="5" placeholder="Paste a section of a prospectus, news story or website text"></textarea>
+              <button class="btn" id="btn-paste">Add text</button>
+            </details>
+            <div class="research">
+              <button class="btn" id="btn-research" disabled>Research on the web (AI)</button>
+              <span class="muted small" id="ai-status">Checking AI…</span>
+            </div>
+            <ul class="sources" id="source-list"></ul>
+            <div id="search-links" class="search-links"></div>
+          </article>
+
+          <article class="card" id="card-data">
+            <h2><span class="step">2</span> Project data <span class="muted small" id="completeness"></span></h2>
+            <p class="muted small">Figures found in your sources are filled in and tagged. Anything you type overrides them.</p>
+            <form id="data-form" autocomplete="off"></form>
+          </article>
+        </div>
+
+        <div class="col">
+          <article class="card sticky" id="card-results">
+            <h2><span class="step">3</span> Result</h2>
+            <div id="results"><p class="muted">Results appear as soon as there is enough data.</p></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIBRARY -->
+    <section id="view-library" class="view">
+      <div class="toolbar">
+        <div><h1>Library &amp; compare</h1><p class="muted">Saved analyses. Tick up to four to compare side by side; every saved project also joins the peer set.</p></div>
+        <div class="toolbar-actions">
+          <button class="btn ghost" id="btn-team-refresh">Load team library</button>
+          <label class="btn ghost">Import JSON<input type="file" id="import-json" accept=".json" hidden></label>
+          <button class="btn ghost" id="btn-export-lib">Export JSON</button>
+        </div>
+      </div>
+      <article class="card"><div id="library-table"></div></article>
+      <article class="card" id="compare-card" hidden><h2>Side-by-side</h2><div id="compare"></div></article>
+    </section>
+
+    <!-- PEERS -->
+    <section id="view-peers" class="view">
+      <div class="toolbar">
+        <div><h1>Peer set</h1><p class="muted">Published figures for Nepali projects plus your saved analyses. Add peers as you find them; costs are in Rs crore.</p></div>
+        <div class="toolbar-actions">
+          <label class="btn ghost">Import CSV<input type="file" id="import-csv" accept=".csv" hidden></label>
+          <button class="btn ghost" id="btn-export-peers">Export CSV</button>
+        </div>
+      </div>
+      <article class="card">
+        <form id="peer-form" class="peer-form">
+          <input name="name" placeholder="Project" required>
+          <input name="mw" type="number" step="any" placeholder="MW" required>
+          <select name="type"><option value="">Type?</option><option>ROR</option><option>PROR</option><option>Storage</option></select>
+          <input name="district" placeholder="District">
+          <input name="costCr" type="number" step="any" placeholder="Cost (cr)">
+          <input name="energyGWh" type="number" step="any" placeholder="Energy GWh">
+          <input name="dryGWh" type="number" step="any" placeholder="Dry GWh">
+          <input name="debtPct" type="number" step="any" placeholder="Debt %">
+          <input name="year" type="number" placeholder="Year">
+          <input name="source" placeholder="Source URL">
+          <button class="btn primary">Add peer</button>
+        </form>
+        <div id="peer-table"></div>
+      </article>
+    </section>
+
+    <!-- METHOD -->
+    <section id="view-method" class="view">
+      <div class="toolbar"><div><h1>Method &amp; settings</h1><p class="muted">How the score works, and every threshold behind it. Changes apply instantly and are saved in this browser.</p></div>
+        <div class="toolbar-actions"><button class="btn ghost" id="btn-reset-settings">Reset to defaults</button></div></div>
+      <div id="method"></div>
+    </section>
+  </main>
+
+  <div id="report" aria-hidden="true"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script type="module" src="assets/js/app.js"></script>
+</body>
+</html>

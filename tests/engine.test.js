@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { analyse, irr, interp, comparePeers } from "../assets/js/engine.js";
+import { SEED_PEERS, ratingScore } from "../assets/js/benchmarks.js";
+
+const base = { name: "T", mw: 25, type: "ROR", district: "Lamjung", stage: "construction", progressPct: 45, energyGWh: 140, dryGWh: 40, costCr: 525, debtPct: 70, interestPct: 9.5, tenorYrs: 12, ppaStatus: "signed", ppaType: "take_or_pay", rcod: "2029-07-15", genLicenceDate: "2023-01-01", fcStatus: "yes", substationStatus: "existing", txLineKm: 8, promoterMW: 20, promoterProjects: 1, promoterYears: 6, promoterDelays: "some", roadAccess: "yes", entryPrice: 100, faceValue: 100, ipoStatus: "not_yet", yearsToIPO: 2, eiaStatus: "yes", landStatus: "done", epcType: "multi" };
+
+test("irr and interp", () => {
+  assert.ok(Math.abs(irr([-100, 110]) - 10) < 0.01);
+  assert.equal(interp([[0, 0], [10, 100]], 5), 50);
+  assert.equal(interp([[0, 0], [10, 100]], 20), 100);
+});
+
+test("rating scores", () => {
+  assert.equal(ratingScore("[ICRANP-IR] BBB-"), 64);
+  assert.equal(ratingScore("CARE-NP A"), 82);
+  assert.equal(ratingScore("ICRA IPO Grade 4+"), 45);
+  assert.equal(ratingScore("[ICRANP] LBB"), 50);
+});
+
+test("typical project is investable, all pillars scored", () => {
+  const a = analyse(base, {});
+  assert.ok(a.composite >= 65 && a.composite < 85, String(a.composite));
+  assert.equal(a.pillars.filter((p) => p.score === null).length, 0);
+  assert.ok(["inv", "strong"].includes(a.verdict.code));
+  assert.ok(a.fin.minDSCR > 1);
+});
+
+test("missing PPA is a knock-out", () => {
+  const a = analyse({ ...base, ppaStatus: "applied", ppaType: "" }, {});
+  assert.equal(a.verdict.code, "ko");
+});
+
+test("take-and-pay knock-out can be switched off", () => {
+  const p = { ...base, ppaType: "take_and_pay" };
+  assert.equal(analyse(p, {}).verdict.code, "ko");
+  assert.notEqual(analyse(p, { knockouts: { takeAndPay: false } }).verdict.code, "ko");
+});
+
+test("expensive weak project scores lower and gets red flags", () => {
+  const weak = { ...base, costCr: 720, energyGWh: 115, dryGWh: 25, substationStatus: "planned", promoterMW: 0, promoterProjects: 0, district: "Sankhuwasabha" };
+  const a = analyse(weak, {});
+  const b = analyse(base, {});
+  assert.ok(a.composite < b.composite - 15);
+  assert.ok(a.redFlags.some((f) => f.label === "Cost per MW"));
+});
+
+test("entry premium lowers investor IRR", () => {
+  const a = analyse({ ...base, entryPrice: 200 }, {});
+  assert.ok(a.fin.investorIRR < a.fin.equityIRR);
+});
+
+test("peer comparison", () => {
+  const c = comparePeers({ costPerMW: 21, plf: 64, dryShare: 28.6, debtPct: 70, mw: 25 }, SEED_PEERS);
+  const cost = c.find((x) => x.id === "costPerMW");
+  assert.ok(cost.n >= 8);
+  assert.ok(cost.percentile !== null && cost.percentile >= 0 && cost.percentile <= 100);
+});
+
+test("thin data gives provisional verdict", () => {
+  const a = analyse({ name: "X", mw: 10, costCr: 200, energyGWh: 60, ppaStatus: "signed" }, {});
+  assert.equal(a.verdict.code, "data");
+});

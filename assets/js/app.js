@@ -1,0 +1,594 @@
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES } from "./benchmarks.js";
+import { FIELDS, SECTIONS, FIELD_MAP } from "./fields.js";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js";
+import { buildReport } from "./report.js";
+
+// ------------------------------------------------------------------ helpers
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const f1 = (v, dp = 1) => (v === null || v === undefined || v === "" || !isFinite(v) ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: dp }));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), ms); }
+const ICON = {
+  up: `<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="var(--good)"/><path d="M4.5 8.2l2.2 2.2 4.6-4.6" stroke="#fff" stroke-width="1.8" fill="none"/></svg>`,
+  flag: `<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l7 12.5H1z" fill="var(--crit)"/><path d="M8 6v4" stroke="#fff" stroke-width="1.8"/><circle cx="8" cy="12" r="1" fill="#fff"/></svg>`,
+  watch: `<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="#e2a33b"/><path d="M8 4.5v4.2" stroke="#fff" stroke-width="1.8"/><circle cx="8" cy="11.4" r="1" fill="#fff"/></svg>`,
+};
+const PILLAR_LABEL = Object.fromEntries(PILLARS.map((p) => [p.id, p.label]));
+
+// ------------------------------------------------------------------ state
+let settings = mergeSettings(load("ha.settings", {}));
+let library = load("ha.library", []);
+let teamItems = [];
+let customPeers = load("ha.peers", []);
+let teamKey = load("ha.teamKey", "");
+let aiEnabled = false;
+let project = load("ha.draft", null) || blankProject();
+let lastAnalysis = null;
+let resultTab = "summary";
+let peerOpts = { sameTypeOnly: false, minYear: "" };
+const docText = new Map(); // doc id -> full text (kept in memory only)
+
+function blankProject() { return { id: uid(), manual: {}, docs: [], evidenceState: {}, research: null }; }
+const persistDraft = debounce(() => save("ha.draft", project), 400);
+
+// ------------------------------------------------------------------ data merging
+function extracted() { return mergeExtractions(project.docs.filter((d) => d.fields).map((d) => d.fields)); }
+function effectiveData() {
+  const ex = extracted();
+  const d = { faceValue: settings.faceValue, type: "ROR" };
+  for (const [k, v] of Object.entries(ex)) d[k] = v.value;
+  for (const [k, v] of Object.entries(project.manual)) d[k] = v;
+  return d;
+}
+function evidenceOf(docs = [], state = {}) {
+  const list = [];
+  for (const doc of docs) for (const e of doc.evidence || []) {
+    const key = `${doc.id}:${e.rule || e.label}:${(e.snippet || "").slice(0, 40)}`;
+    list.push({ ...e, key, source: e.source || doc.name, url: e.url || doc.url, confirmed: state[key] !== false });
+  }
+  return list;
+}
+function allEvidence() { return evidenceOf(project.docs, project.evidenceState); }
+const analyseRecord = (r) => analyse(r.data || {}, settings, evidenceOf(r.docs, r.evidenceState));
+
+// ------------------------------------------------------------------ peers
+function libraryPeers(excludeId) {
+  return [...library, ...teamItems].filter((r) => r.id !== excludeId && r.data).map((r) => ({
+    name: r.data.name || "Saved analysis", mw: r.data.mw, type: r.data.type, district: r.data.district, costCr: r.data.costCr,
+    energyGWh: r.data.energyGWh, dryGWh: r.data.dryGWh, debtPct: r.data.debtPct, year: r.savedAt ? +r.savedAt.slice(0, 4) : null,
+    equityIRR: r.summary?.equityIRR, score: r.summary?.score, source: "Library", fromLibrary: true,
+  }));
+}
+function peerPool(excludeId) { return [...SEED_PEERS, ...customPeers, ...libraryPeers(excludeId)]; }
+
+// ------------------------------------------------------------------ form
+function renderForm() {
+  const ex = extracted();
+  const d = effectiveData();
+  const districtOpts = `<option value="">—</option>` + Object.entries(DISTRICTS).map(([p, list]) => `<optgroup label="${p}">${list.map((x) => `<option>${x}</option>`).join("")}</optgroup>`).join("");
+  $("#data-form").innerHTML = SECTIONS.map((s) => `<fieldset><legend>${s.label}</legend><div class="fields">${FIELDS.filter((f) => f.section === s.id).map((f) => {
+    const v = d[f.id] ?? "";
+    let input;
+    if (f.type === "select") input = `<select name="${f.id}" id="f-${f.id}">${f.options.map(([val, lab]) => `<option value="${val}" ${String(v) === val ? "selected" : ""}>${lab}</option>`).join("")}</select>`;
+    else if (f.type === "district") input = `<select name="${f.id}" id="f-${f.id}">${districtOpts.replace(`<option>${v}</option>`, `<option selected>${v}</option>`)}</select>`;
+    else input = `<input name="${f.id}" id="f-${f.id}" type="${f.type === "num" ? "number" : f.type === "date" ? "date" : "text"}" ${f.type === "num" ? 'step="any"' : ""} value="${esc(v)}" ${f.help ? `placeholder="${esc(f.help)}"` : ""}>`;
+    let tag = "";
+    const isManual = Object.prototype.hasOwnProperty.call(project.manual, f.id);
+    if (isManual && ex[f.id]) tag = `<span class="tag manual" data-restore="${f.id}" data-tip="Found in ${esc(ex[f.id].source)}: ${esc(String(ex[f.id].value))}. Click to restore.">edited · restore</span>`;
+    else if (!isManual && ex[f.id]) tag = `<span class="tag ${ex[f.id].confidence === "low" ? "low" : ""}" data-tip="${esc(ex[f.id].snippet || "")}">${esc(ex[f.id].source)} · ${ex[f.id].confidence}</span>`;
+    return `<div class="field"><label for="f-${f.id}">${f.label}${f.unit ? ` <span class="unit">(${f.unit})</span>` : ""}</label>${input}${tag}</div>`;
+  }).join("")}</div></fieldset>`).join("");
+}
+
+function onFormInput(e) {
+  const el = e.target; if (!el.name) return;
+  const f = FIELD_MAP[el.name];
+  let v = el.value;
+  if (f?.type === "num") v = v === "" ? "" : Number(v);
+  project.manual[el.name] = v;
+  persistDraft();
+  recompute();
+  if (["name", "company"].includes(el.name)) renderSearchLinks();
+}
+
+// ------------------------------------------------------------------ sources
+function renderSources() {
+  $("#source-list").innerHTML = project.docs.map((d) => {
+    const nf = d.fields ? Object.keys(d.fields).length : 0, ne = (d.evidence || []).length;
+    const status = d.status === "loading" ? `<span class="spinner"></span> ${esc(d.progress || "reading…")}` : d.status === "error" ? `<span style="color:var(--crit)">${esc(d.error)}</span>` : `${nf} figures · ${ne} signals${d.chars ? ` · ${f1(d.chars / 1000, 0)}k chars` : ""}`;
+    const links = (d.links || []).slice(0, 14).map((l) => `<button class="chip" data-fetch="${esc(l.href)}" data-tip="${esc(l.href)}">${l.pdf ? "PDF · " : ""}${esc(l.text)}</button>`).join("");
+    const sources = (d.sources || []).slice(0, 10).map((s) => `<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>`).join("");
+    const actions = [
+      d.scanned ? `<button class="btn small" data-ocr="${d.id}" data-tip="Reads scanned pages with OCR in your browser; slow">Run OCR</button>` : "",
+      aiEnabled && docText.has(d.id) && d.kind !== "ai" ? `<button class="btn small" data-ai="${d.id}">AI read</button>` : "",
+      `<button class="btn small" data-remove="${d.id}" aria-label="Remove source">✕</button>`,
+    ].join("");
+    return `<li><div class="src-head"><span class="src-name" title="${esc(d.url || d.name)}">${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</span><span style="display:flex;gap:4px">${actions}</span></div><div class="muted small">${status}</div>${links ? `<div class="muted small" style="margin-top:6px">Documents found on this page:</div><div class="chips">${links}</div>` : ""}${sources ? `<div class="chips">${sources}</div>` : ""}</li>`;
+  }).join("");
+}
+
+function renderSearchLinks() {
+  const d = effectiveData();
+  const links = searchLinks(d.name, d.company);
+  $("#search-links").innerHTML = links.length ? `<div class="muted small">Find more on the web:</div>${links.map((l) => `<a href="${l.url}" target="_blank" rel="noopener">${l.label}</a>`).join("")}` : "";
+}
+
+function addDocFromText(doc, text) {
+  const clean = normalise(text);
+  docText.set(doc.id, clean);
+  doc.chars = clean.length;
+  doc.fields = extractFields(clean, doc.name);
+  doc.evidence = scanEvidence(clean, doc.name);
+  doc.status = "ok";
+  if (doc.kind === "pdf" && doc.pages && clean.replace(/\s/g, "").length / doc.pages < 150) doc.scanned = true;
+}
+
+async function waitForPdfJs() {
+  for (let i = 0; i < 100 && !window.pdfjsLib; i++) await new Promise((r) => setTimeout(r, 100));
+  if (!window.pdfjsLib) throw new Error("PDF reader did not load (check internet connection).");
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  return window.pdfjsLib;
+}
+
+async function pdfToText(bytes, doc) {
+  const lib = await waitForPdfJs();
+  const pdf = await lib.getDocument({ data: bytes.slice(0) }).promise;
+  doc.pages = pdf.numPages;
+  let out = "";
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const tc = await page.getTextContent();
+    out += tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("") + "\n\n";
+    if (i % 10 === 0) { doc.progress = `reading page ${i}/${pdf.numPages}`; renderSources(); }
+  }
+  return out;
+}
+
+async function addPdf(bytes, name, url) {
+  const doc = { id: uid(), name, url, kind: "pdf", status: "loading" };
+  project.docs.push(doc); renderSources();
+  try { pdfBytes.set(doc.id, bytes); addDocFromText(doc, await pdfToText(bytes, doc)); }
+  catch (e) { doc.status = "error"; doc.error = e.message; }
+  afterSourcesChange();
+}
+const pdfBytes = new Map();
+
+async function handleFiles(files) {
+  for (const file of files) {
+    if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") await addPdf(new Uint8Array(await file.arrayBuffer()), file.name);
+    else {
+      const raw = await file.text();
+      const doc = { id: uid(), name: file.name, kind: "text", status: "loading" };
+      project.docs.push(doc);
+      addDocFromText(doc, /\.html?$/i.test(file.name) ? new DOMParser().parseFromString(raw, "text/html").body.innerText : raw);
+      afterSourcesChange();
+    }
+  }
+}
+
+async function fetchUrl(url) {
+  if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+  const doc = { id: uid(), name: new URL(url).hostname, url, kind: "html", status: "loading", progress: "fetching…" };
+  project.docs.push(doc); renderSources();
+  try {
+    const res = await fetch(`/api/fetch?url=${encodeURIComponent(url)}`);
+    const ctype = res.headers.get("content-type") || "";
+    if (!ctype.includes("json")) throw new Error("Link fetching runs on the deployed Netlify site. Here, download the file and upload it.");
+    const j = await res.json();
+    if (j.error) throw new Error(j.error);
+    if (j.kind === "pdf") {
+      project.docs = project.docs.filter((x) => x !== doc);
+      const bytes = Uint8Array.from(atob(j.base64), (c) => c.charCodeAt(0));
+      await addPdf(bytes, decodeURIComponent(j.url.split("/").pop().split("?")[0]) || doc.name, j.url);
+      return;
+    }
+    doc.name = j.title ? j.title.slice(0, 80) : doc.name;
+    doc.url = j.url;
+    doc.links = j.links;
+    addDocFromText(doc, j.text);
+    if (!project.manual.website && !effectiveData().website && /\/\/[^/]+\/?$/.test(j.url)) project.manual.website = j.url;
+  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  afterSourcesChange();
+}
+
+async function runOcr(docId) {
+  const doc = project.docs.find((d) => d.id === docId); const bytes = pdfBytes.get(docId);
+  if (!doc || !bytes) return toast("Re-upload the PDF to run OCR.");
+  doc.status = "loading"; doc.progress = "loading OCR…"; renderSources();
+  try {
+    if (!window.Tesseract) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"; s.onload = res; s.onerror = () => rej(new Error("OCR engine did not load")); document.head.appendChild(s); });
+    const lib = await waitForPdfJs();
+    const pdf = await lib.getDocument({ data: bytes.slice(0) }).promise;
+    const worker = await window.Tesseract.createWorker("eng");
+    const n = Math.min(pdf.numPages, 25);
+    let text = "";
+    for (let i = 1; i <= n; i++) {
+      doc.progress = `OCR page ${i}/${n}`; renderSources();
+      const page = await pdf.getPage(i); const vp = page.getViewport({ scale: 2 });
+      const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+      await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+      const { data } = await worker.recognize(c);
+      text += data.text + "\n\n";
+    }
+    await worker.terminate();
+    doc.scanned = false;
+    addDocFromText(doc, text);
+    if (pdf.numPages > n) doc.name += ` (OCR of first ${n} pages)`;
+  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  afterSourcesChange();
+}
+
+// ------------------------------------------------------------------ AI
+const coerce = (id, v) => {
+  const f = FIELD_MAP[id]; if (!f || v === null || v === undefined || v === "") return null;
+  if (f.type === "num") { const n = parseFloat(String(v).replace(/,/g, "")); return isFinite(n) ? n : null; }
+  if (f.type === "select") { const ok = f.options.map((o) => o[0]); const s = String(v).toLowerCase().replace(/[- ]/g, "_"); return ok.find((o) => o.toLowerCase() === s || o.toLowerCase() === String(v).toLowerCase()) ?? null; }
+  if (f.type === "date") return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+  if (f.type === "district") return Object.values(DISTRICTS).flat().find((x) => x.toLowerCase() === String(v).toLowerCase()) ?? null;
+  return String(v);
+};
+function aiFields(raw, sourceName, conf = "medium") {
+  const out = {};
+  for (const [k, obj] of Object.entries(raw || {})) {
+    const val = coerce(k, obj && typeof obj === "object" ? obj.value : obj);
+    if (val !== null) out[k] = { value: val, snippet: [obj?.quote, obj?.url].filter(Boolean).join(" — "), source: sourceName, confidence: conf, url: obj?.url };
+  }
+  return out;
+}
+
+async function checkAi() {
+  try {
+    const r = await fetch("/api/ai");
+    const j = (r.headers.get("content-type") || "").includes("json") ? await r.json() : { enabled: false, local: true };
+    aiEnabled = !!j.enabled;
+    $("#ai-status").textContent = aiEnabled ? `AI on (${j.model}) — searches project site, ratings and news` : j.local ? "AI research runs on the deployed site" : "AI off — add GEMINI_API_KEY in Netlify to switch on";
+  } catch { $("#ai-status").textContent = "AI research runs on the deployed site"; }
+  $("#btn-research").disabled = !aiEnabled;
+  renderSources();
+}
+
+async function research() {
+  const d = effectiveData();
+  if (!d.name && !d.company) return toast("Enter the project or company name first.");
+  const doc = { id: uid(), name: `Web research: ${d.name || d.company}`, kind: "ai", status: "loading", progress: "searching the web (up to a minute)…" };
+  project.docs.push(doc); renderSources();
+  try {
+    const r = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "research", name: d.name, company: d.company, district: d.district }) });
+    const j = await r.json(); if (j.error) throw new Error(j.error);
+    doc.fields = aiFields(j.fields, "Web research");
+    doc.evidence = (j.findings || []).map((x) => ({ rule: "ai", kind: x.kind === "strength" ? "strength" : "flag", pillar: PILLAR_LABEL[x.pillar] ? x.pillar : "technical", severity: x.severity === "high" ? "high" : "medium", label: x.label, snippet: `${x.detail || ""}${x.date ? " (" + x.date + ")" : ""}`, source: "Web research", url: x.url }));
+    doc.sources = j.sources || [];
+    doc.summary = j.summary;
+    const added = (j.peers || []).filter((p) => p.name && p.mw && !peerPool().some((q) => q.name.toLowerCase() === p.name.toLowerCase())).map((p) => ({ ...p, note: "Added by web research — check", fromResearch: true }));
+    if (added.length) { customPeers.push(...added); save("ha.peers", customPeers); toast(`${added.length} peer project(s) added from research.`); }
+    doc.status = "ok";
+  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  afterSourcesChange();
+}
+
+async function aiRead(docId) {
+  const src = project.docs.find((d) => d.id === docId); const text = docText.get(docId);
+  if (!src || !text) return;
+  const doc = { id: uid(), name: `AI read: ${src.name}`, kind: "ai", status: "loading", progress: "reading with AI…" };
+  project.docs.push(doc); renderSources();
+  try {
+    const r = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "extract", text, source: src.name }) });
+    const j = await r.json(); if (j.error) throw new Error(j.error);
+    doc.fields = aiFields(j.fields, `AI · ${src.name}`.slice(0, 40), "medium");
+    doc.evidence = []; doc.status = "ok";
+  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  afterSourcesChange();
+}
+
+function afterSourcesChange() {
+  renderSources(); renderForm(); renderSearchLinks(); recompute(); persistDraft();
+}
+
+// ------------------------------------------------------------------ results
+function recompute() {
+  const d = effectiveData();
+  const a = analyse(d, settings, allEvidence());
+  lastAnalysis = { a, d };
+  $("#project-title").textContent = d.name || "New analysis";
+  $("#project-sub").textContent = [d.mw && `${d.mw} MW`, d.type, d.district && `${d.district}${a.derived.province ? ", " + a.derived.province : ""}`, d.company].filter(Boolean).join(" · ") || "Add sources, check the extracted figures, then read the score.";
+  $("#completeness").textContent = `· ${a.completeness}% of key inputs`;
+  renderResults();
+}
+
+function listHtml(items, kind) {
+  if (!items.length) return `<li class="muted">None identified.</li>`;
+  return items.map((x) => `<li class="${x.severity || ""}"><b>${esc(x.label)}${x.severity === "high" && kind === "flags" ? `<span class="sev">high</span>` : ""}</b>${esc(x.text)} <span class="val">${x.fromEvidence ? `— ${esc(x.source)}` : `· ${esc(x.value)} · ${PILLAR_LABEL[x.pillar]}`}</span></li>`).join("");
+}
+
+function projectPeerValues(a, d) {
+  return { costPerMW: a.derived.costPerMW, plf: a.derived.plf, dryShare: a.derived.dryShare, debtPct: d.debtPct === "" ? null : d.debtPct ?? null, mw: d.mw || null, equityIRR: a.fin?.equityIRR ?? null, score: a.composite };
+}
+
+function renderResults() {
+  const { a, d } = lastAnalysis;
+  const s = a.settings;
+  const tabs = [["summary", "Summary"], ["financials", "Financials"], ["peers", "Peers"], ["evidence", `Evidence (${allEvidence().length})`], ["assumptions", "Assumptions"]];
+  let body = "";
+  if (resultTab === "summary") {
+    body = `
+      <div class="hero"><div class="score">${a.composite ?? "—"}<small>/100</small></div>
+        <div><span class="verdict ${a.verdict.tone}">${esc(a.verdict.label)}</span>
+        <div class="muted small" style="margin-top:4px">Investable from <b>${s.investableCutoff}</b> · data completeness ${a.completeness}%${a.completeness < s.minCompleteness ? ` (needs ${s.minCompleteness}%)` : ""}</div></div></div>
+      ${scoreTrack(a.composite, s)}
+      ${a.knockouts.length ? `<div class="ko"><strong>Knock-out${a.knockouts.length > 1 ? "s" : ""} — not investable whatever the score:</strong><ul>${a.knockouts.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
+      <h3>Score by pillar</h3>${pillarBars(a.pillars, s.investableCutoff)}
+      <div class="lists">
+        <div class="list strengths"><h3>${ICON.up} Strengths (${a.strengths.length})</h3><ul>${listHtml(a.strengths, "strengths")}</ul></div>
+        <div class="list flags"><h3>${ICON.flag} Red flags (${a.redFlags.length})</h3><ul>${listHtml(a.redFlags, "flags")}</ul></div>
+      </div>
+      ${a.watch.length ? `<div class="list watch"><h3>${ICON.watch} Watch points (${a.watch.length})</h3><ul>${listHtml(a.watch, "watch")}</ul></div>` : ""}`;
+  } else if (resultTab === "financials") {
+    const fin = a.fin;
+    if (!fin) body = `<p class="muted">The model needs installed capacity, annual energy and project cost.</p>`;
+    else {
+      const tiles = [
+        ["Cost per MW", f1(a.derived.costPerMW) + " cr"], ["Plant load factor", f1(a.derived.plf) + "%"], ["Dry-season share", a.derived.dryShare === null ? "—" : f1(a.derived.dryShare) + "%"],
+        ["Year-1 revenue", "Rs " + f1(fin.rev1) + " cr"], ["EBITDA margin", f1(fin.ebitdaMargin1) + "%"], ["Equity IRR", f1(fin.equityIRR) + "%"],
+        ["Your IRR at entry price", f1(fin.investorIRR) + "%"], ["Project IRR", f1(fin.projectIRR) + "%"], ["Min / avg DSCR", `${f1(fin.minDSCR, 2)} / ${f1(fin.avgDSCR, 2)}x`],
+        ["Equity payback", fin.payback === null ? "> licence" : f1(fin.payback) + " yrs"], ["Debt / equity", `Rs ${f1(fin.debt, 0)} / ${f1(fin.equity, 0)} cr`], ["Model life", fin.years + " yrs"],
+      ];
+      body = `<div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>
+        ${d.claimedEquityIRR ? `<p class="small muted">Developer claims equity IRR of ${f1(d.claimedEquityIRR)}% vs ${f1(fin.equityIRR)}% modelled here.</p>` : ""}
+        <h3>Stress tests</h3><div class="table-wrap"><table><thead><tr><th>Scenario</th><th class="num">Equity IRR</th><th class="num">Your IRR</th><th class="num">Min DSCR</th><th class="num">Payback</th></tr></thead><tbody>
+        ${a.scenarios.map((x) => `<tr><td>${x.label}</td><td class="num">${f1(x.equityIRR)}%</td><td class="num">${f1(x.investorIRR)}%</td><td class="num" style="${x.minDSCR !== null && x.minDSCR < 1 ? "color:var(--crit);font-weight:700" : ""}">${f1(x.minDSCR, 2)}x</td><td class="num">${x.payback === null ? "—" : f1(x.payback) + " y"}</td></tr>`).join("")}
+        </tbody></table></div>
+        <h3>Cash flow, first 15 years (Rs crore)</h3><div class="table-wrap"><table><thead><tr><th>Yr</th><th class="num">Revenue</th><th class="num">O&amp;M+ins.</th><th class="num">Royalty</th><th class="num">EBITDA</th><th class="num">Debt service</th><th class="num">Tax</th><th class="num">DSCR</th><th class="num">To equity</th></tr></thead><tbody>
+        ${fin.rows.slice(0, 15).map((r) => `<tr><td>${r.t}</td><td class="num">${f1(r.revenue)}</td><td class="num">${f1(r.om)}</td><td class="num">${f1(r.royalty)}</td><td class="num">${f1(r.ebitda)}</td><td class="num">${f1(r.ds)}</td><td class="num">${f1(r.tax)}</td><td class="num">${r.dscr === null ? "—" : f1(r.dscr, 2)}</td><td class="num">${f1(r.equityCF)}</td></tr>`).join("")}
+        </tbody></table></div>`;
+    }
+  } else if (resultTab === "peers") {
+    const pool = peerPool(project.id);
+    const cmp = comparePeers(projectPeerValues(a, d), pool, { type: d.type, sameTypeOnly: peerOpts.sameTypeOnly, minYear: peerOpts.minYear ? +peerOpts.minYear : null });
+    const withPct = cmp.filter((c) => c.percentile !== null);
+    const avgPct = withPct.length ? Math.round(withPct.reduce((x, c) => x + c.percentile, 0) / withPct.length) : null;
+    const near = pool.filter((p) => p.mw && d.mw).map((p) => ({ ...p, ...peerMetrics(p), dist: Math.abs(Math.log(p.mw / d.mw)) })).sort((x, y) => x.dist - y.dist).slice(0, 8);
+    body = `<div class="row small" style="align-items:center;flex-wrap:wrap">
+        <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="peer-same" ${peerOpts.sameTypeOnly ? "checked" : ""} style="width:auto"> Same type only (${esc(d.type || "ROR")})</label>
+        <label style="display:flex;gap:6px;align-items:center">Peers from year <select id="peer-year" style="width:auto"><option value="">any</option>${[2018, 2020, 2022, 2024, 2025, 2026].map((y) => `<option ${String(peerOpts.minYear) === String(y) ? "selected" : ""}>${y}</option>`).join("")}</select></label></div>
+      ${avgPct !== null ? `<p>On average this project is <b>better than ${avgPct}%</b> of peers across ${withPct.length} comparable measures.</p>` : `<p class="muted small">Need at least 3 peers with data on a measure to rank it.</p>`}
+      ${cmp.filter((c) => c.n > 0).map((c) => `<div class="peer-dim"><div class="head"><span><b>${c.label}</b> <span class="muted">· ${c.n} peers${c.median !== null ? ` · median ${f1(c.median)}${c.unit}` : ""}</span></span>${c.percentile !== null ? `<span class="pct ${c.percentile >= 60 ? "good" : c.percentile <= 35 ? "bad" : ""}">better than ${c.percentile}%</span>` : ""}</div>${peerStrip(c, d.name)}</div>`).join("")}
+      <h3>Closest peers by size</h3><div class="table-wrap"><table><thead><tr><th>Project</th><th class="num">MW</th><th>Type</th><th>District</th><th class="num">Cost/MW</th><th class="num">PLF</th><th>Year</th></tr></thead><tbody>
+      ${near.map((p) => `<tr><td>${p.source && p.source !== "Library" ? `<a href="${esc(p.source)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</td><td class="num">${f1(p.mw)}</td><td>${esc(p.type || "—")}</td><td>${esc(p.district || "—")}</td><td class="num">${f1(p.costPerMW)}</td><td class="num">${p.plf ? f1(p.plf) + "%" : "—"}</td><td>${p.year || "—"}</td></tr>`).join("")}
+      </tbody></table></div>${cmp.some((c) => c.n === 0) ? `<p class="small muted">No peer data yet for: ${cmp.filter((c) => c.n === 0).map((c) => c.label).join(", ")} — these fill in as you save analyses to the library.</p>` : ""}<p class="small muted">Older projects were built when costs were lower — use “Peers from year” for a like-for-like view.</p>`;
+  } else if (resultTab === "evidence") {
+    const ev = allEvidence();
+    const research = project.docs.filter((x) => x.summary).map((x) => `<p class="small"><b>Web research summary:</b> ${esc(x.summary)}</p>`).join("");
+    body = `${research}<p class="small muted">Signals found in your sources. Untick anything that is outdated or not about this project; ticked red signals lower the pillar score (high −8, medium −4, max −20 per pillar).</p>
+      <ul class="evidence" style="list-style:none;padding:0">${ev.length ? ev.map((e) => `<li><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-ev="${esc(e.key)}" ${e.confirmed ? "checked" : ""} style="width:auto;margin-top:3px"><span><span class="pill ${e.kind}">${e.kind === "flag" ? "red flag" : "strength"}${e.severity === "high" ? " · high" : ""}</span> <b>${esc(e.label)}</b> · ${PILLAR_LABEL[e.pillar] || ""}<br>${esc(e.snippet)}<br><span class="src">${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.source)}</a>` : esc(e.source)}</span></span></label></li>`).join("") : `<li class="muted">No signals yet — add a prospectus, rating rationale or news link.</li>`}</ul>`;
+  } else {
+    body = `<ul>${a.assumptions.map((x) => `<li>${esc(x)}</li>`).join("")}
+      <li>Energy haircut of ${s.energyHaircutPct}% on contract energy for outages and hydrology shortfall.</li>
+      <li>Tariff escalation ${s.escalationPct}% of base rate a year for ${s.escalationCount} years; check the project's PPA.</li>
+      <li>O&amp;M ${s.omPct}% of cost rising ${s.omEscalationPct}%/yr, insurance ${s.insurancePct}%; royalty Rs ${s.royaltyCapEarly}/kW + ${s.royaltyEnergyEarlyPct}% of revenue for ${s.royaltyStepYear} years, then Rs ${s.royaltyCapLate}/kW + ${s.royaltyEnergyLatePct}%.</li>
+      <li>Income tax ${s.taxRatePct}% with ${s.taxHolidayFull} years full and ${s.taxHolidayHalf} years 50% holiday from COD — confirm eligibility for this project's dates.</li>
+      <li>Equity is treated as invested at COD (construction phasing ignored), so IRRs are slightly flattering; the project transfers to the state at licence expiry with no terminal value.</li></ul>
+      <p class="small">Change any of these in <a href="#" data-goto="method">Method &amp; settings</a>.</p>`;
+  }
+  $("#results").innerHTML = `<div class="section-tabs" role="tablist">${tabs.map(([id, l]) => `<button data-rtab="${id}" class="${resultTab === id ? "active" : ""}">${l}</button>`).join("")}</div>${body}`;
+}
+
+// ------------------------------------------------------------------ library
+function libraryRecord() {
+  const { a, d } = lastAnalysis;
+  return {
+    id: project.id, savedAt: new Date().toISOString(), data: d, manual: project.manual, evidenceState: project.evidenceState,
+    docs: project.docs.map((x) => ({ ...x })),
+    summary: { score: a.composite, verdict: a.verdict.label, tone: a.verdict.tone, equityIRR: a.fin?.equityIRR ?? null, costPerMW: a.derived.costPerMW, plf: a.derived.plf },
+  };
+}
+function saveToLibrary() {
+  const rec = libraryRecord();
+  library = [rec, ...library.filter((r) => r.id !== rec.id)];
+  if (!save("ha.library", library)) return toast("Browser storage is full — export the library and remove old entries.");
+  toast("Saved to this browser's library.");
+}
+async function saveToTeam() {
+  if (!teamKey) { toast("Add the team key in Method & settings first."); return; }
+  try {
+    const r = await fetch("/api/library", { method: "POST", headers: { "content-type": "application/json", "x-team-key": teamKey }, body: JSON.stringify({ record: libraryRecord() }) });
+    const j = await r.json(); if (j.error) throw new Error(j.error);
+    toast("Saved to the team library.");
+  } catch (e) { toast(e.message.includes("JSON") ? "Team library works on the deployed site." : e.message, 4000); }
+}
+async function loadTeam() {
+  if (!teamKey) return toast("Add the team key in Method & settings first.");
+  try {
+    const r = await fetch("/api/library", { headers: { "x-team-key": teamKey } });
+    const j = await r.json(); if (j.error) throw new Error(j.error);
+    teamItems = j.items.map((x) => ({ ...x, team: true }));
+    renderLibrary(); toast(`${teamItems.length} team analyses loaded.`);
+  } catch (e) { toast(e.message.includes("JSON") ? "Team library works on the deployed site." : e.message, 4000); }
+}
+function openRecord(rec) {
+  project = { id: rec.id, manual: rec.manual || {}, docs: rec.docs || [], evidenceState: rec.evidenceState || {} };
+  docText.clear(); pdfBytes.clear();
+  persistDraft(); switchView("analyse"); afterSourcesChange();
+}
+const selected = new Set();
+function renderLibrary() {
+  const rows = [...library, ...teamItems.filter((t) => !library.some((l) => l.id === t.id))];
+  if (!rows.length) { $("#library-table").innerHTML = `<p class="muted">Nothing saved yet. Analyse a project and press “Save to library”.</p>`; $("#compare-card").hidden = true; return; }
+  const scored = rows.map((r) => ({ r, a: analyseRecord(r) }));
+  $("#library-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th></th><th>Project</th><th class="num">MW</th><th>Type</th><th>District</th><th class="num">Score</th><th>Verdict</th><th class="num">Cost/MW</th><th class="num">PLF</th><th class="num">Equity IRR</th><th>Saved</th><th></th></tr></thead><tbody>
+    ${scored.sort((x, y) => (y.a.composite ?? -1) - (x.a.composite ?? -1)).map(({ r, a }) => `<tr><td><input type="checkbox" data-sel="${r.id}" ${selected.has(r.id) ? "checked" : ""} style="width:auto" aria-label="Select for comparison"></td>
+      <td><b>${esc(r.data?.name || "Untitled")}</b>${r.team ? ` <span class="pill">team</span>` : ""}</td><td class="num">${f1(r.data?.mw)}</td><td>${esc(r.data?.type || "")}</td><td>${esc(r.data?.district || "")}</td>
+      <td class="num"><b>${a.composite ?? "—"}</b></td><td><span class="verdict ${a.verdict.tone}" style="font-size:.76rem;padding:2px 8px">${esc(a.verdict.label)}</span></td>
+      <td class="num">${f1(a.derived.costPerMW)}</td><td class="num">${a.derived.plf ? f1(a.derived.plf) + "%" : "—"}</td><td class="num">${a.fin ? f1(a.fin.equityIRR) + "%" : "—"}</td>
+      <td class="small">${(r.savedAt || "").slice(0, 10)}</td><td style="white-space:nowrap"><button class="btn small" data-open="${r.id}">Open</button> ${r.team ? `<button class="btn small" data-tdel="${r.id}" aria-label="Delete from team library">✕</button>` : `<button class="btn small" data-del="${r.id}" aria-label="Delete">✕</button>`}</td></tr>`).join("")}
+  </tbody></table></div><p class="small muted">Scores are recalculated with the current settings.</p>`;
+  renderCompare(rows);
+}
+function renderCompare(rows) {
+  const pick = rows.filter((r) => selected.has(r.id)).slice(0, 4);
+  $("#compare-card").hidden = pick.length < 2;
+  if (pick.length < 2) return;
+  const as = pick.map((r) => ({ r, a: analyseRecord(r) }));
+  const line = (label, fn) => `<tr><th>${label}</th>${as.map(fn).join("")}</tr>`;
+  const best = (vals, hi = true) => { const v = vals.filter((x) => x !== null && isFinite(x)); return v.length ? (hi ? Math.max(...v) : Math.min(...v)) : null; };
+  const cell = (v, b, fmt) => `<td class="num" style="${v !== null && v === b ? "font-weight:700;color:var(--good)" : ""}">${fmt(v)}</td>`;
+  const metricRow = (label, get, hi, fmt) => { const vals = as.map(get); const b = best(vals, hi); return `<tr><th>${label}</th>${vals.map((v) => cell(v, b, fmt)).join("")}</tr>`; };
+  $("#compare").innerHTML = `<div class="table-wrap"><table><thead><tr><th></th>${as.map(({ r }) => `<th>${esc(r.data?.name || "Untitled")}</th>`).join("")}</tr></thead><tbody>
+    ${metricRow("Score", (x) => x.a.composite, true, (v) => (v ?? "—"))}
+    ${line("Verdict", (x) => `<td><span class="verdict ${x.a.verdict.tone}" style="font-size:.76rem;padding:2px 8px">${esc(x.a.verdict.label)}</span></td>`)}
+    ${PILLARS.map((p) => metricRow(p.label, (x) => x.a.pillars.find((q) => q.id === p.id).score, true, (v) => (v ?? "—"))).join("")}
+    ${metricRow("Capacity (MW)", (x) => x.r.data?.mw ?? null, null, f1)}
+    ${metricRow("Cost per MW (cr)", (x) => x.a.derived.costPerMW, false, f1)}
+    ${metricRow("PLF %", (x) => x.a.derived.plf, true, f1)}
+    ${metricRow("Dry share %", (x) => x.a.derived.dryShare, true, f1)}
+    ${metricRow("Equity IRR %", (x) => x.a.fin?.equityIRR ?? null, true, f1)}
+    ${metricRow("Min DSCR", (x) => x.a.fin?.minDSCR ?? null, true, (v) => f1(v, 2))}
+    ${line("Top red flags", (x) => `<td class="small">${x.a.knockouts.map((k) => `<div style="color:var(--crit)">KO: ${esc(k)}</div>`).join("")}${x.a.redFlags.slice(0, 3).map((f) => `<div>• ${esc(f.label)}</div>`).join("") || "—"}</td>`)}
+    ${line("Top strengths", (x) => `<td class="small">${x.a.strengths.slice(0, 3).map((f) => `<div>• ${esc(f.label)}</div>`).join("") || "—"}</td>`)}
+  </tbody></table></div><p class="small muted">Best value in each row is in green.</p>`;
+}
+
+// ------------------------------------------------------------------ peers view
+const PEER_COLS = ["name", "mw", "type", "district", "costCr", "energyGWh", "dryGWh", "debtPct", "year", "source"];
+function renderPeers() {
+  const rows = [...SEED_PEERS.map((p) => ({ ...p, origin: "Published" })), ...customPeers.map((p, i) => ({ ...p, origin: p.fromResearch ? "Web research" : "Added", idx: i })), ...libraryPeers(null).map((p) => ({ ...p, origin: "Library" }))];
+  $("#peer-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Project</th><th class="num">MW</th><th>Type</th><th>District</th><th class="num">Cost (cr)</th><th class="num">Cost/MW</th><th class="num">Energy GWh</th><th class="num">PLF</th><th class="num">Dry %</th><th class="num">Debt %</th><th>Year</th><th>Origin</th><th></th></tr></thead><tbody>
+  ${rows.map((p) => { const m = peerMetrics(p); return `<tr><td>${p.source && p.source !== "Library" ? `<a href="${esc(p.source)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ""}</td><td class="num">${f1(p.mw)}</td><td>${esc(p.type || "—")}</td><td>${esc(p.district || "—")}</td><td class="num">${f1(p.costCr, 0)}</td><td class="num">${f1(m.costPerMW)}</td><td class="num">${f1(p.energyGWh)}</td><td class="num">${m.plf ? f1(m.plf) + "%" : "—"}</td><td class="num">${m.dryShare ? f1(m.dryShare) + "%" : "—"}</td><td class="num">${f1(p.debtPct)}</td><td>${p.year || "—"}</td><td class="small">${p.origin}</td><td>${p.idx !== undefined ? `<button class="btn small" data-pdel="${p.idx}" aria-label="Remove peer">✕</button>` : ""}</td></tr>`; }).join("")}
+  </tbody></table></div>`;
+}
+function csvParse(text) {
+  const lines = text.trim().split(/\r?\n/); const head = lines.shift().split(",").map((h) => h.trim());
+  return lines.map((l) => { const cells = l.match(/("([^"]|"")*"|[^,]*)(,|$)/g).map((c) => c.replace(/,$/, "").replace(/^"|"$/g, "").replace(/""/g, '"')); const o = {}; head.forEach((h, i) => { const v = (cells[i] || "").trim(); o[h] = v === "" ? undefined : isFinite(v) && !["name", "district", "type", "source", "note"].includes(h) ? Number(v) : v; }); return o; }).filter((o) => o.name && o.mw);
+}
+
+// ------------------------------------------------------------------ method & settings
+function renderMethod() {
+  const s = settings;
+  const num = (key, label, step = "any") => `<div class="setting"><label for="s-${key}">${label}</label><input type="number" step="${step}" id="s-${key}" data-set="${key}" value="${s[key]}"></div>`;
+  const ko = { noPPA: "No signed PPA", takeAndPay: "Take-and-pay PPA", rcodPassed: "RCOD passed, not operating", minDSCRBelow1: "Minimum DSCR below 1.0x", licenceExpired: "Generation licence expired", defaultRating: "Rating at C / D (default)" };
+  $("#method").innerHTML = `<div class="method-grid">
+    <article class="card"><h2>How the score works</h2>
+      <p class="small">Each project is scored 0–100 on seven pillars. Every pillar is built from measurable indicators (cost per MW, load factor, DSCR, PPA modality, promoter MW, district hazard, entry price…) mapped onto a 0–100 curve calibrated to Nepali hydropower. Red-flag signals found in your documents subtract up to 20 points from their pillar. The overall score is the weighted average of the pillars that have data.</p>
+      <p class="small"><b>Benchmark:</b> a project is <b>investable at ${s.investableCutoff}+</b> and <b>strong at ${s.strongCutoff}+</b>; ${s.conditionalCutoff}–${s.investableCutoff - 1} is conditional (needs mitigants or price protection); below ${s.conditionalCutoff} is not investable. A ${s.investableCutoff} roughly corresponds to a take-or-pay project at about 21 crore/MW, ~60% load factor, DSCR ~1.3x and equity IRR ~13–14% with an experienced promoter.</p>
+      <p class="small"><b>Knock-outs</b> override the score: any one makes a project not investable. The verdict is also marked provisional when fewer than ${s.minCompleteness}% of key inputs are known.</p>
+      <p class="small"><b>Red flag</b> = indicator scoring 35 or less · <b>Watch</b> = 36–59 · <b>Strength</b> = 75 or more.</p>
+    </article>
+    <article class="card"><h2>Verdict bands</h2>${num("investableCutoff", "Investable from")}${num("strongCutoff", "Strong from")}${num("conditionalCutoff", "Conditional from")}${num("minCompleteness", "Minimum data completeness %")}
+      <h3>Knock-outs</h3>${Object.entries(ko).map(([k, l]) => `<div class="setting check"><input type="checkbox" id="ko-${k}" data-ko="${k}" ${s.knockouts[k] ? "checked" : ""}><label for="ko-${k}">${l}</label></div>`).join("")}</article>
+    <article class="card"><h2>Pillar weights (%)</h2>${PILLARS.map((p) => `<div class="setting"><label for="w-${p.id}">${p.label}<div class="muted small">${p.blurb}</div></label><input type="number" id="w-${p.id}" data-weight="${p.id}" value="${s.pillarWeights[p.id]}"></div>`).join("")}
+      <p class="small muted">Total: ${Object.values(s.pillarWeights).reduce((a, b) => a + Number(b), 0)} (weights are normalised, so they need not add to 100).</p></article>
+    <article class="card"><h2>Tariff &amp; model assumptions</h2>
+      ${num("dryRate", "Dry tariff Rs/kWh (if not stated)")}${num("wetRate", "Wet tariff Rs/kWh (if not stated)")}${num("escalationPct", "Tariff escalation % of base")}${num("escalationCount", "Number of escalations", 1)}
+      ${num("energyHaircutPct", "Energy haircut %")}${num("defaultDryShare", "Dry share if unknown %")}${num("omPct", "O&M % of cost")}${num("omEscalationPct", "O&M escalation %/yr")}${num("insurancePct", "Insurance % of cost")}
+      ${num("taxRatePct", "Income tax %")}${num("taxHolidayFull", "Full tax holiday (yrs)", 1)}${num("taxHolidayHalf", "50% tax holiday (yrs)", 1)}
+      ${num("royaltyCapEarly", "Capacity royalty Rs/kW (early)")}${num("royaltyEnergyEarlyPct", "Energy royalty % (early)")}${num("royaltyStepYear", "Royalty step-up after year", 1)}${num("royaltyCapLate", "Capacity royalty Rs/kW (later)")}${num("royaltyEnergyLatePct", "Energy royalty % (later)")}
+      ${num("defaultDebtPct", "Debt % if unknown")}${num("defaultInterestPct", "Interest % if unknown")}${num("defaultTenorYrs", "Loan tenor if unknown (yrs)", 1)}${num("licenceTermYrs", "Generation licence term (yrs)", 1)}${num("modelYearsCap", "Max model years", 1)}${num("lockInYears", "Promoter lock-in after IPO (yrs)", 1)}${num("faceValue", "Face value Rs")}</article>
+    <article class="card"><h2>Geographic risk lists</h2><p class="small muted">Comma-separated district names. Edit as new events happen.</p>
+      ${[["highHazard", "Recent flood / GLOF damage to hydropower"], ["mountain", "Mountain districts (moderate hazard)"], ["remote", "Remote / logistics-constrained"]].map(([k, l]) => `<label class="small" for="g-${k}"><b>${l}</b></label><textarea id="g-${k}" data-geo="${k}" rows="3">${esc(s.geo[k].join(", "))}</textarea>`).join("")}</article>
+    <article class="card"><h2>Scoring curves</h2><p class="small muted">Value → score points used for the main indicators (between points the score is interpolated).</p><div class="table-wrap"><table><tbody>
+      ${[["Cost/MW ROR (cr)", CURVES.costPerMW.ROR], ["Cost/MW PROR (cr)", CURVES.costPerMW.PROR], ["Plant load factor %", CURVES.plf], ["Dry share ROR %", CURVES.dryShare.ROR], ["Debt %", CURVES.debtPct], ["Min DSCR", CURVES.minDSCR], ["Equity IRR %", CURVES.equityIRR], ["Payback yrs", CURVES.payback], ["Promoter operating MW", CURVES.promoterMW], ["Size MW", CURVES.sizeMW], ["Entry price ÷ face value", CURVES.entryPremium]].map(([l, c]) => `<tr><th style="text-transform:none">${l}</th><td class="small">${c.map(([x, y]) => `${x}→${y}`).join(" · ")}</td></tr>`).join("")}
+    </tbody></table></div></article>
+    <article class="card"><h2>Policy context (as of ${POLICY_AS_OF})</h2>${POLICY_NOTES.map((n) => `<p class="small"><b>${n.title}.</b> ${esc(n.text)} <a href="${n.source}" target="_blank" rel="noopener">Source</a></p>`).join("")}</article>
+    <article class="card"><h2>Data sources &amp; team</h2>
+      <p class="small"><b>Upload:</b> prospectus, DPR/project report, ICRA Nepal or CARE Ratings Nepal rating rationale, annual reports. <b>Fetch:</b> the project website (documents found there are listed to pull in one click), report links, news. <b>Web research (AI):</b> searches the internet for PPA, RCOD, rating, promoter track record, floods and disputes, and suggests peer projects. Scanned PDFs can be read with OCR.</p>
+      <div class="setting"><label for="team-key">Team key (shared library)</label><input type="password" id="team-key" value="${esc(teamKey)}" placeholder="from your admin"></div>
+      <p class="small muted">The team key is stored only in this browser.</p></article>
+  </div>`;
+}
+
+// ------------------------------------------------------------------ navigation & events
+function switchView(v) {
+  $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+  $$(".view").forEach((s) => s.classList.toggle("active", s.id === `view-${v}`));
+  if (v === "library") renderLibrary();
+  if (v === "peers") renderPeers();
+  if (v === "method") renderMethod();
+  if (v === "analyse") recompute();
+  scrollTo({ top: 0 });
+}
+
+function bind() {
+  installTooltip();
+  $$(".tabs button").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+  $("#data-form").addEventListener("change", onFormInput);
+  $("#data-form").addEventListener("input", debounce(onFormInput, 350));
+  $("#data-form").addEventListener("click", (e) => { const r = e.target.closest("[data-restore]"); if (r) { delete project.manual[r.dataset.restore]; afterSourcesChange(); } });
+  const drop = $("#drop");
+  $("#file-input").addEventListener("change", (e) => { handleFiles([...e.target.files]); e.target.value = ""; });
+  ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => handleFiles([...e.dataTransfer.files]));
+  $("#btn-fetch").addEventListener("click", () => { const u = $("#url-input").value.trim(); if (u) { fetchUrl(u); $("#url-input").value = ""; } });
+  $("#url-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btn-fetch").click(); });
+  $("#btn-paste").addEventListener("click", () => { const t = $("#paste-input").value.trim(); if (!t) return; const doc = { id: uid(), name: `Pasted text ${project.docs.filter((d) => d.kind === "text").length + 1}`, kind: "text" }; project.docs.push(doc); addDocFromText(doc, t); $("#paste-input").value = ""; afterSourcesChange(); });
+  $("#btn-research").addEventListener("click", research);
+  $("#source-list").addEventListener("click", (e) => {
+    const t = e.target.closest("button"); if (!t) return;
+    if (t.dataset.remove) { project.docs = project.docs.filter((d) => d.id !== t.dataset.remove); docText.delete(t.dataset.remove); afterSourcesChange(); }
+    if (t.dataset.fetch) fetchUrl(t.dataset.fetch);
+    if (t.dataset.ocr) runOcr(t.dataset.ocr);
+    if (t.dataset.ai) aiRead(t.dataset.ai);
+  });
+  $("#results").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-rtab]"); if (t) { resultTab = t.dataset.rtab; renderResults(); }
+    const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); switchView(g.dataset.goto); }
+  });
+  $("#results").addEventListener("change", (e) => {
+    if (e.target.dataset.ev) { project.evidenceState[e.target.dataset.ev] = e.target.checked; persistDraft(); recompute(); }
+    if (e.target.id === "peer-same") { peerOpts.sameTypeOnly = e.target.checked; renderResults(); }
+    if (e.target.id === "peer-year") { peerOpts.minYear = e.target.value; renderResults(); }
+  });
+  $("#btn-new").addEventListener("click", () => { if (project.docs.length || Object.keys(project.manual).length) if (!confirm("Start a new analysis? Unsaved changes to the current one will be lost.")) return; project = blankProject(); docText.clear(); pdfBytes.clear(); afterSourcesChange(); });
+  $("#btn-save").addEventListener("click", saveToLibrary);
+  $("#btn-save-team").addEventListener("click", saveToTeam);
+  $("#btn-report").addEventListener("click", () => {
+    const { a, d } = lastAnalysis;
+    const cmp = comparePeers(projectPeerValues(a, d), peerPool(project.id), { type: d.type });
+    $("#report").innerHTML = buildReport({ a, d, peers: cmp, docs: project.docs, evidence: allEvidence() });
+    setTimeout(() => window.print(), 50);
+  });
+  // library
+  $("#library-table").addEventListener("click", async (e) => {
+    const t = e.target.closest("button"); if (!t) return;
+    if (t.dataset.open) openRecord([...library, ...teamItems].find((r) => r.id === t.dataset.open));
+    if (t.dataset.del && confirm("Delete this saved analysis?")) { library = library.filter((r) => r.id !== t.dataset.del); save("ha.library", library); renderLibrary(); }
+    if (t.dataset.tdel && confirm("Delete from the team library for everyone?")) {
+      try { const r = await fetch(`/api/library?id=${encodeURIComponent(t.dataset.tdel)}`, { method: "DELETE", headers: { "x-team-key": teamKey } }); const j = await r.json(); if (j.error) throw new Error(j.error); teamItems = teamItems.filter((x) => x.id !== t.dataset.tdel); renderLibrary(); } catch (err) { toast(err.message); }
+    }
+  });
+  $("#library-table").addEventListener("change", (e) => { const id = e.target.dataset.sel; if (!id) return; if (e.target.checked) { if (selected.size >= 4) { e.target.checked = false; return toast("Compare up to four at a time."); } selected.add(id); } else selected.delete(id); renderCompare([...library, ...teamItems]); });
+  $("#btn-team-refresh").addEventListener("click", loadTeam);
+  $("#btn-export-lib").addEventListener("click", () => download("hydro-library.json", JSON.stringify(library, null, 2), "application/json"));
+  $("#import-json").addEventListener("change", async (e) => { try { const arr = JSON.parse(await e.target.files[0].text()); const list = Array.isArray(arr) ? arr : [arr]; for (const r of list) if (r.id && r.data) library = [r, ...library.filter((x) => x.id !== r.id)]; save("ha.library", library); renderLibrary(); toast(`${list.length} imported.`); } catch { toast("That file is not a library export."); } e.target.value = ""; });
+  // peers
+  $("#peer-form").addEventListener("submit", (e) => { e.preventDefault(); const fd = new FormData(e.target); const p = {}; for (const [k, v] of fd) if (v !== "") p[k] = ["name", "type", "district", "source"].includes(k) ? v : Number(v); customPeers.push(p); save("ha.peers", customPeers); e.target.reset(); renderPeers(); });
+  $("#peer-table").addEventListener("click", (e) => { const t = e.target.closest("[data-pdel]"); if (t) { customPeers.splice(+t.dataset.pdel, 1); save("ha.peers", customPeers); renderPeers(); } });
+  $("#import-csv").addEventListener("change", async (e) => { try { const rows = csvParse(await e.target.files[0].text()); customPeers.push(...rows); save("ha.peers", customPeers); renderPeers(); toast(`${rows.length} peers imported.`); } catch { toast("Could not read that CSV. Columns: " + PEER_COLS.join(",")); } e.target.value = ""; });
+  $("#btn-export-peers").addEventListener("click", () => { const all = [...SEED_PEERS, ...customPeers]; download("hydro-peers.csv", [PEER_COLS.join(","), ...all.map((p) => PEER_COLS.map((c) => { const v = p[c] ?? ""; return /[",]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v; }).join(","))].join("\n"), "text/csv"); });
+  // settings
+  $("#method").addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.set) settings[t.dataset.set] = Number(t.value);
+    if (t.dataset.ko) settings.knockouts[t.dataset.ko] = t.checked;
+    if (t.dataset.weight) settings.pillarWeights[t.dataset.weight] = Number(t.value);
+    if (t.dataset.geo) settings.geo[t.dataset.geo] = t.value.split(",").map((x) => x.trim()).filter(Boolean);
+    if (t.id === "team-key") { teamKey = t.value.trim(); save("ha.teamKey", teamKey); toast("Team key saved in this browser."); return; }
+    save("ha.settings", settings); renderMethod(); toast("Settings updated.");
+  });
+  $("#btn-reset-settings").addEventListener("click", () => { if (!confirm("Reset all thresholds and weights to defaults?")) return; settings = mergeSettings({}); save("ha.settings", settings); renderMethod(); });
+}
+
+function download(name, content, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+bind();
+afterSourcesChange();
+checkAi();
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
