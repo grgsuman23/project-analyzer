@@ -66,7 +66,7 @@ function fetchUrl_(url) {
 
 function decode_(s) {
   return String(s).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(+n); });
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#x([0-9a-f]+);/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)); }).replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(+n); });
 }
 
 function htmlToText_(html) {
@@ -88,7 +88,7 @@ function absUrl_(href, base) {
   return (/^https?:\/\/[^\/]+$/i.test(dir) ? dir + '/' : dir) + href;
 }
 
-const DOC_HINT_ = /prospectus|report|annual|rating|rationale|dpr|feasibility|financial|investor|download|notice|agm|quarter|disclosure|project|ppa|licen[cs]e/i;
+const DOC_HINT_ = /prospectus|report|annual|rating|rationale|dpr|feasibility|financial|investor|download|notice|agm|quarter|disclosure|project|ppa|licen[cs]e|about|progress|construction|company|overview|profile|team|group|salient|technical|feature|scheme|promoter|board|news/i;
 
 function extractLinks_(html, base) {
   const out = [], seen = {};
