@@ -13,6 +13,7 @@
  *        GEMINI_API_KEY  (optional, free from aistudio.google.com — switches on AI research)
  *        GEMINI_MODEL    (optional, default gemini-3.5-flash-lite)
  *        TEAM_KEY        (optional, any passphrase — switches on the shared team library)
+ *        RESEARCH_MODE   (optional, "bing" = skip Google Search grounding and always search Bing + read pages)
  *   3. Deploy > New deployment > Web app > Execute as: Me, Who has access: Anyone > Deploy > copy the /exec URL.
  *   4. Paste the URL into the website: Method & settings > Backend URL (or into assets/js/config.js for the whole team).
  */
@@ -155,13 +156,87 @@ function ai_(body) {
       ' "peers": [{"name": "...", "mw": n, "type": "ROR"|"PROR"|"Storage"|"", "district": "...", "costCr": n, "energyGWh": n, "year": n, "source": "url"}],\n' +
       ' "summary": "3 sentences"}\n' +
       'Field keys you may use:\n' + spec + '\nOnly include facts you found in sources, each with its URL. Prefer the most recent information and say when facts conflict.';
-    const data = gemini_({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0.2 } });
-    const out = parseJson_(textOf_(data));
-    const chunks = ((((data.candidates || [])[0] || {}).groundingMetadata) || {}).groundingChunks || [];
-    out.sources = chunks.map(function (c) { return c.web; }).filter(Boolean).map(function (w) { return { url: w.uri, title: w.title }; });
-    return out;
+    if (prop_('RESEARCH_MODE') !== 'bing') {
+      try {
+        const data = gemini_({ contents: [{ role: 'user', parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0.2 } });
+        const out = parseJson_(textOf_(data));
+        const chunks = ((((data.candidates || [])[0] || {}).groundingMetadata) || {}).groundingChunks || [];
+        out.sources = chunks.map(function (c) { return c.web; }).filter(Boolean).map(function (w) { return { url: w.uri, title: w.title }; });
+        out.method = 'google-grounding';
+        return out;
+      } catch (err) {
+        // free keys often have no quota for Google Search grounding: fall back to Bing + reading the pages
+        if (!/quota|exceeded|not supported|permission|grounding|429|RESOURCE_EXHAUSTED/i.test(String(err.message))) throw err;
+      }
+    }
+    return researchViaSearch_(body, spec);
   }
   return { error: 'Unknown AI mode' };
+}
+
+// ------------------------------------------------------------------ free research: Bing results -> fetch pages -> Gemini reads them
+function bingLinks_(query) {
+  const res = UrlFetchApp.fetch('https://www.bing.com/search?setlang=en&count=10&q=' + encodeURIComponent(query), {
+    muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', 'Accept-Language': 'en-US,en' } });
+  if (res.getResponseCode() >= 400) return [];
+  const html = res.getContentText();
+  const out = [], re = /<li class="b_algo"[\s\S]*?<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html)) && out.length < 8) {
+    let href = decode_(m[1]);
+    const u = href.match(/[?&]u=a1([^&]+)/);
+    if (/bing\.com\/ck\//.test(href) && u) { try { href = Utilities.newBlob(Utilities.base64DecodeWebSafe(u[1].replace(/\./g, '='))).getDataAsString(); } catch (e) { continue; } }
+    if (!/^https?:\/\//.test(href) || /bing\.com|microsoft\.com|msn\.com/.test(href)) continue;
+    out.push({ url: href, title: htmlToText_(m[2]).slice(0, 140) });
+  }
+  return out;
+}
+
+function researchViaSearch_(body, spec) {
+  const name = body.name || body.company || '';
+  const queries = [
+    '"' + name + '" hydropower',
+    name + ' hydropower CARE Ratings Nepal OR ICRA Nepal rating',
+    name + ' hydropower RCOD OR PPA OR "financial closure" sharesansar OR merolagani',
+    (body.company || name) + ' promoter hydropower projects',
+  ];
+  const seen = {}, picked = [];
+  queries.forEach(function (q) { bingLinks_(q).forEach(function (l) { const k = l.url.replace(/#.*$/, ''); if (!seen[k] && picked.length < 10) { seen[k] = 1; picked.push(l); } }); });
+  if (!picked.length) return { error: 'Web search found no pages for this project. Try the company name, or paste a link.' };
+  const parts = [], used = [];
+  let budget = 160000, pdfs = 0;
+  picked.forEach(function (l) {
+    if (budget <= 0) return;
+    try {
+      const res = UrlFetchApp.fetch(l.url, { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SamvardhanHydroAnalyzer/1.0)' } });
+      if (res.getResponseCode() >= 400) return;
+      const blob = res.getBlob(), bytes = blob.getBytes();
+      const isPdf = /pdf/i.test(String(res.getHeaders()['Content-Type'] || '')) || (bytes[0] === 37 && bytes[1] === 80 && bytes[2] === 68 && bytes[3] === 70);
+      if (isPdf) {
+        if (pdfs >= 3 || bytes.length > 6 * 1024 * 1024) return;
+        pdfs++;
+        parts.push({ text: '\n=== SOURCE (PDF): ' + l.url + ' ===' });
+        parts.push({ inline_data: { mime_type: 'application/pdf', data: Utilities.base64Encode(bytes) } });
+      } else {
+        const t = htmlToText_(blob.getDataAsString('UTF-8')).slice(0, Math.min(25000, budget));
+        if (t.length < 200) return;
+        budget -= t.length;
+        parts.push({ text: '\n=== SOURCE: ' + l.url + ' ===\n' + t });
+      }
+      used.push(l);
+    } catch (e) { /* skip unreachable page */ }
+  });
+  if (!used.length) return { error: 'Search results could not be opened. Paste the project links instead.' };
+  const prompt = 'You are researching the Nepali hydropower project: ' + [body.name, body.company, body.district].filter(String).join(', ') + '.\n' +
+    'Use ONLY the sources below (web pages and PDFs, each starting with its URL). Ignore sources about other projects.\n' +
+    'Find: capacity, type, district, annual and dry-season energy, project cost, debt-equity, interest rate, PPA status/date/modality, original RCOD and any extensions (rcodOriginal = RCOD first agreed in the PPA), current RCOD, financial closure and lead bank, construction progress, substation/transmission status and NEA curtailment, credit rating (exact grade and agency), promoter group, its operating projects/MW, whether group companies are loss-making, floods, disputes, litigation, cost overruns.\n' +
+    'Return ONLY JSON: {"fields": {<key>: {"value": ..., "quote": "short exact quote", "url": "source url"}}, "findings": [{"kind": "flag"|"strength", "pillar": "financial"|"technical"|"offtake"|"promoter"|"location"|"size"|"investment", "severity": "high"|"medium", "label": "...", "detail": "...", "url": "...", "date": "YYYY-MM"}], "peers": [], "summary": "3 sentences"}\n' +
+    'Field keys you may use:\n' + spec + '\nNever guess; every value must come from a source and carry its URL.';
+  const data = gemini_({ contents: [{ role: 'user', parts: [{ text: prompt }].concat(parts) }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } });
+  const out = parseJson_(textOf_(data));
+  out.sources = used.map(function (l) { return { url: l.url, title: l.title }; });
+  out.method = 'bing+read';
+  return out;
 }
 
 // ------------------------------------------------------------------ team library (JSON files in Drive)
