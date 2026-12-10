@@ -1,6 +1,6 @@
 import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js";
 import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES } from "./benchmarks.js";
-import { FIELDS, SECTIONS, FIELD_MAP } from "./fields.js";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js";
 import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js";
 import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js";
 import { buildReport } from "./report.js";
@@ -34,6 +34,26 @@ let lastAnalysis = null;
 let resultTab = "summary";
 let peerOpts = { sameTypeOnly: false, minYear: "" };
 const docText = new Map(); // doc id -> full text (kept in memory only)
+
+// ------------------------------------------------------------------ backend (Google Apps Script web app)
+let backendUrl = load("ha.backend", "") || window.HA_CONFIG?.backendUrl || "";
+let backendInfo = { ok: false, ai: false, team: false };
+const NO_BACKEND = "Connect the free Google Apps Script backend in Method & settings to fetch links, use AI research or the team library. Uploading PDFs works without it.";
+async function apiGet(params) {
+  if (!backendUrl) throw new Error(NO_BACKEND);
+  const r = await fetch(`${backendUrl}?${new URLSearchParams(params)}`, { redirect: "follow" });
+  const j = await r.json().catch(() => { throw new Error("The backend did not answer. Check the Backend URL and that the web app is deployed for “Anyone”."); });
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+async function apiPost(body) {
+  if (!backendUrl) throw new Error(NO_BACKEND);
+  // text/plain body = no CORS preflight, which Apps Script web apps cannot answer
+  const r = await fetch(backendUrl, { method: "POST", body: JSON.stringify(body), redirect: "follow" });
+  const j = await r.json().catch(() => { throw new Error("The backend did not answer. Check the Backend URL and that the web app is deployed for “Anyone”."); });
+  if (j.error) throw new Error(j.error);
+  return j;
+}
 
 function blankProject() { return { id: uid(), manual: {}, docs: [], evidenceState: {}, research: null }; }
 const persistDraft = debounce(() => save("ha.draft", project), 400);
@@ -178,11 +198,7 @@ async function fetchUrl(url) {
   const doc = { id: uid(), name: new URL(url).hostname, url, kind: "html", status: "loading", progress: "fetching…" };
   project.docs.push(doc); renderSources();
   try {
-    const res = await fetch(`/api/fetch?url=${encodeURIComponent(url)}`);
-    const ctype = res.headers.get("content-type") || "";
-    if (!ctype.includes("json")) throw new Error("Link fetching runs on the deployed Netlify site. Here, download the file and upload it.");
-    const j = await res.json();
-    if (j.error) throw new Error(j.error);
+    const j = await apiGet({ action: "fetch", url });
     if (j.kind === "pdf") {
       project.docs = project.docs.filter((x) => x !== doc);
       const bytes = Uint8Array.from(atob(j.base64), (c) => c.charCodeAt(0));
@@ -244,12 +260,16 @@ function aiFields(raw, sourceName, conf = "medium") {
 }
 
 async function checkAi() {
-  try {
-    const r = await fetch("/api/ai");
-    const j = (r.headers.get("content-type") || "").includes("json") ? await r.json() : { enabled: false, local: true };
-    aiEnabled = !!j.enabled;
-    $("#ai-status").textContent = aiEnabled ? `AI on (${j.model}) — searches project site, ratings and news` : j.local ? "AI research runs on the deployed site" : "AI off — add GEMINI_API_KEY in Netlify to switch on";
-  } catch { $("#ai-status").textContent = "AI research runs on the deployed site"; }
+  aiEnabled = false; backendInfo = { ok: false, ai: false, team: false };
+  if (!backendUrl) $("#ai-status").textContent = "Backend not connected — link fetching and AI are off (see Method & settings)";
+  else {
+    $("#ai-status").innerHTML = `<span class="spinner"></span> Connecting to backend…`;
+    try {
+      backendInfo = await apiGet({ action: "ping" });
+      aiEnabled = !!backendInfo.ai;
+      $("#ai-status").textContent = aiEnabled ? `Backend connected · AI on (${backendInfo.model})` : "Backend connected · AI off — add GEMINI_API_KEY in the Apps Script settings";
+    } catch (e) { $("#ai-status").textContent = "Backend not reachable — check the URL in Method & settings"; }
+  }
   $("#btn-research").disabled = !aiEnabled;
   renderSources();
 }
@@ -260,8 +280,7 @@ async function research() {
   const doc = { id: uid(), name: `Web research: ${d.name || d.company}`, kind: "ai", status: "loading", progress: "searching the web (up to a minute)…" };
   project.docs.push(doc); renderSources();
   try {
-    const r = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "research", name: d.name, company: d.company, district: d.district }) });
-    const j = await r.json(); if (j.error) throw new Error(j.error);
+    const j = await apiPost({ action: "ai", mode: "research", name: d.name, company: d.company, district: d.district, fieldSpec: fieldSpec() });
     doc.fields = aiFields(j.fields, "Web research");
     doc.evidence = (j.findings || []).map((x) => ({ rule: "ai", kind: x.kind === "strength" ? "strength" : "flag", pillar: PILLAR_LABEL[x.pillar] ? x.pillar : "technical", severity: x.severity === "high" ? "high" : "medium", label: x.label, snippet: `${x.detail || ""}${x.date ? " (" + x.date + ")" : ""}`, source: "Web research", url: x.url }));
     doc.sources = j.sources || [];
@@ -279,8 +298,7 @@ async function aiRead(docId) {
   const doc = { id: uid(), name: `AI read: ${src.name}`, kind: "ai", status: "loading", progress: "reading with AI…" };
   project.docs.push(doc); renderSources();
   try {
-    const r = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "extract", text, source: src.name }) });
-    const j = await r.json(); if (j.error) throw new Error(j.error);
+    const j = await apiPost({ action: "ai", mode: "extract", text, source: src.name, fieldSpec: fieldSpec() });
     doc.fields = aiFields(j.fields, `AI · ${src.name}`.slice(0, 40), "medium");
     doc.evidence = []; doc.status = "ok";
   } catch (e) { doc.status = "error"; doc.error = e.message; }
@@ -366,7 +384,7 @@ function renderResults() {
     const ev = allEvidence();
     const research = project.docs.filter((x) => x.summary).map((x) => `<p class="small"><b>Web research summary:</b> ${esc(x.summary)}</p>`).join("");
     body = `${research}<p class="small muted">Signals found in your sources. Untick anything that is outdated or not about this project; ticked red signals lower the pillar score (high −8, medium −4, max −20 per pillar).</p>
-      <ul class="evidence" style="list-style:none;padding:0">${ev.length ? ev.map((e) => `<li><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-ev="${esc(e.key)}" ${e.confirmed ? "checked" : ""} style="width:auto;margin-top:3px"><span><span class="pill ${e.kind}">${e.kind === "flag" ? "red flag" : "strength"}${e.severity === "high" ? " · high" : ""}</span> <b>${esc(e.label)}</b> · ${PILLAR_LABEL[e.pillar] || ""}<br>${esc(e.snippet)}<br><span class="src">${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.source)}</a>` : esc(e.source)}</span></span></label></li>`).join("") : `<li class="muted">No signals yet — add a prospectus, rating rationale or news link.</li>`}</ul>`;
+      <ul class="evidence" style="list-style:none;padding:0">${ev.length ? ev.map((e) => `<li><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-ev="${esc(e.key)}" ${e.confirmed ? "checked" : ""} style="width:auto;flex:none;margin-top:3px"><span><span class="pill ${e.kind}">${e.kind === "flag" ? "red flag" : "strength"}${e.severity === "high" ? " · high" : ""}</span> <b>${esc(e.label)}</b> · ${PILLAR_LABEL[e.pillar] || ""}<br>${esc(e.snippet)}<br><span class="src">${e.url ? `<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.source)}</a>` : esc(e.source)}</span></span></label></li>`).join("") : `<li class="muted">No signals yet — add a prospectus, rating rationale or news link.</li>`}</ul>`;
   } else {
     body = `<ul>${a.assumptions.map((x) => `<li>${esc(x)}</li>`).join("")}
       <li>Energy haircut of ${s.energyHaircutPct}% on contract energy for outages and hydrology shortfall.</li>
@@ -397,19 +415,17 @@ function saveToLibrary() {
 async function saveToTeam() {
   if (!teamKey) { toast("Add the team key in Method & settings first."); return; }
   try {
-    const r = await fetch("/api/library", { method: "POST", headers: { "content-type": "application/json", "x-team-key": teamKey }, body: JSON.stringify({ record: libraryRecord() }) });
-    const j = await r.json(); if (j.error) throw new Error(j.error);
+    await apiPost({ action: "library", op: "save", key: teamKey, record: libraryRecord() });
     toast("Saved to the team library.");
-  } catch (e) { toast(e.message.includes("JSON") ? "Team library works on the deployed site." : e.message, 4000); }
+  } catch (e) { toast(e.message, 5000); }
 }
 async function loadTeam() {
   if (!teamKey) return toast("Add the team key in Method & settings first.");
   try {
-    const r = await fetch("/api/library", { headers: { "x-team-key": teamKey } });
-    const j = await r.json(); if (j.error) throw new Error(j.error);
+    const j = await apiPost({ action: "library", op: "list", key: teamKey });
     teamItems = j.items.map((x) => ({ ...x, team: true }));
     renderLibrary(); toast(`${teamItems.length} team analyses loaded.`);
-  } catch (e) { toast(e.message.includes("JSON") ? "Team library works on the deployed site." : e.message, 4000); }
+  } catch (e) { toast(e.message, 5000); }
 }
 function openRecord(rec) {
   project = { id: rec.id, manual: rec.manual || {}, docs: rec.docs || [], evidenceState: rec.evidenceState || {} };
@@ -496,7 +512,9 @@ function renderMethod() {
     </tbody></table></div></article>
     <article class="card"><h2>Policy context (as of ${POLICY_AS_OF})</h2>${POLICY_NOTES.map((n) => `<p class="small"><b>${n.title}.</b> ${esc(n.text)} <a href="${n.source}" target="_blank" rel="noopener">Source</a></p>`).join("")}</article>
     <article class="card"><h2>Data sources &amp; team</h2>
-      <p class="small"><b>Upload:</b> prospectus, DPR/project report, ICRA Nepal or CARE Ratings Nepal rating rationale, annual reports. <b>Fetch:</b> the project website (documents found there are listed to pull in one click), report links, news. <b>Web research (AI):</b> searches the internet for PPA, RCOD, rating, promoter track record, floods and disputes, and suggests peer projects. Scanned PDFs can be read with OCR.</p>
+      <p class="small"><b>Upload</b> (works without the backend): prospectus, DPR/project report, ICRA Nepal or CARE Ratings Nepal rating rationale, annual reports. <b>Fetch:</b> the project website (documents found there are listed to pull in one click), report links, news. <b>Web research (AI):</b> searches the internet for PPA, RCOD, rating, promoter track record, floods and disputes, and suggests peer projects. Scanned PDFs can be read with OCR.</p>
+      <div class="setting" style="grid-template-columns:1fr"><label for="backend-url"><b>Backend URL</b> (Google Apps Script web app, ends in /exec)</label><input type="url" id="backend-url" value="${esc(backendUrl)}" placeholder="https://script.google.com/macros/s/…/exec"></div>
+      <p class="small muted">Status: ${backendUrl ? (backendInfo.ok ? `connected · AI ${backendInfo.ai ? "on" : "off"} · team library ${backendInfo.team ? "on" : "off"}` : "not reachable") : "not connected"}. Setup takes about 5 minutes — see <a href="https://github.com/grgsuman23/project-analyzer#backend-setup-google-apps-script" target="_blank" rel="noopener">the guide</a>.</p>
       <div class="setting"><label for="team-key">Team key (shared library)</label><input type="password" id="team-key" value="${esc(teamKey)}" placeholder="from your admin"></div>
       <p class="small muted">The team key is stored only in this browser.</p></article>
   </div>`;
@@ -559,7 +577,7 @@ function bind() {
     if (t.dataset.open) openRecord([...library, ...teamItems].find((r) => r.id === t.dataset.open));
     if (t.dataset.del && confirm("Delete this saved analysis?")) { library = library.filter((r) => r.id !== t.dataset.del); save("ha.library", library); renderLibrary(); }
     if (t.dataset.tdel && confirm("Delete from the team library for everyone?")) {
-      try { const r = await fetch(`/api/library?id=${encodeURIComponent(t.dataset.tdel)}`, { method: "DELETE", headers: { "x-team-key": teamKey } }); const j = await r.json(); if (j.error) throw new Error(j.error); teamItems = teamItems.filter((x) => x.id !== t.dataset.tdel); renderLibrary(); } catch (err) { toast(err.message); }
+      try { await apiPost({ action: "library", op: "delete", key: teamKey, id: t.dataset.tdel }); teamItems = teamItems.filter((x) => x.id !== t.dataset.tdel); renderLibrary(); } catch (err) { toast(err.message); }
     }
   });
   $("#library-table").addEventListener("change", (e) => { const id = e.target.dataset.sel; if (!id) return; if (e.target.checked) { if (selected.size >= 4) { e.target.checked = false; return toast("Compare up to four at a time."); } selected.add(id); } else selected.delete(id); renderCompare([...library, ...teamItems]); });
@@ -579,6 +597,7 @@ function bind() {
     if (t.dataset.weight) settings.pillarWeights[t.dataset.weight] = Number(t.value);
     if (t.dataset.geo) settings.geo[t.dataset.geo] = t.value.split(",").map((x) => x.trim()).filter(Boolean);
     if (t.id === "team-key") { teamKey = t.value.trim(); save("ha.teamKey", teamKey); toast("Team key saved in this browser."); return; }
+    if (t.id === "backend-url") { backendUrl = t.value.trim(); save("ha.backend", backendUrl); checkAi().then(renderMethod); return; }
     save("ha.settings", settings); renderMethod(); toast("Settings updated.");
   });
   $("#btn-reset-settings").addEventListener("click", () => { if (!confirm("Reset all thresholds and weights to defaults?")) return; settings = mergeSettings({}); save("ha.settings", settings); renderMethod(); });

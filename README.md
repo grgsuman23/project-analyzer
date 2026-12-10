@@ -9,39 +9,54 @@ A website for Samvardhan Capital Management's team to assess Nepali hydropower p
 - **peer comparison** against published Nepali projects and every analysis your team saves
 - a **client report** (print / save as PDF) in Samvardhan blue and red
 
+Everything is free to run: the website is on **GitHub Pages** and the optional backend is a **Google Apps Script** web app.
+
 ## Where the data comes from
 
-| Source | How |
-|---|---|
-| Prospectus, DPR / project report, ICRA Nepal or CARE Ratings Nepal rationale, annual report | Upload the PDF (scanned PDFs: “Run OCR”) |
-| Project / company website | Paste the URL — documents linked on the site are listed to pull in one click |
-| Report links, news articles | Paste the URL |
-| The wider internet | “Research on the web (AI)” — searches for PPA, RCOD, rating, promoter record, floods, disputes, and suggests peers |
-| Anything else | Paste text or type into the form (your entries override extracted values) |
+| Source | How | Needs backend? |
+|---|---|---|
+| Prospectus, DPR / project report, ICRA Nepal or CARE Ratings Nepal rationale, annual report | Upload the PDF (scanned PDFs: “Run OCR”) | No |
+| Pasted text, manual entries | Paste / type (your entries override extracted values) | No |
+| Project / company website | Paste the URL — documents linked on the site are listed to pull in one click | Yes |
+| Report links, news articles | Paste the URL | Yes |
+| The wider internet | “Research on the web (AI)” — PPA, RCOD, rating, promoter record, floods, disputes, plus suggested peers | Yes + Gemini key |
+| Shared team library | “Save to team” / “Load team library” | Yes + team key |
 
 Every extracted figure is tagged with its source and the sentence it came from.
 
-## Deploy (GitHub + Netlify)
+## Website setup (GitHub Pages)
 
-1. Push this folder to a GitHub repository.
-2. In Netlify, open the project **samvardhan-hydro-analyzer** → *Project configuration → Build & deploy → Link repository*, and pick the repo. No build command is needed (`netlify.toml` handles it).
-3. Optional environment variables (*Project configuration → Environment variables*):
-   - `GEMINI_API_KEY` — switches on web research and AI document reading. Free key from Google AI Studio.
-   - `GEMINI_MODEL` — defaults to `gemini-2.5-flash`.
-   - `TEAM_KEY` — any passphrase; enables the shared **team library** (stored in Netlify Blobs). Share it with colleagues, who enter it under *Method & settings*.
+1. Repo **Settings → Pages**.
+2. *Build and deployment → Source:* **Deploy from a branch**; *Branch:* **main**, folder **/ (root)** → **Save**.
+3. After a minute the site is live at **https://grgsuman23.github.io/project-analyzer/**. Every push to `main` updates it.
 
-Without these variables everything else works: uploads, link fetching, scoring, peers, report, and the per-browser library.
+## Backend setup (Google Apps Script)
+
+About five minutes, once. Free; runs under your Google account.
+
+1. Go to **script.google.com → New project**, name it *Hydro Analyzer Backend*.
+2. Replace the contents of `Code.gs` with [`apps-script/Code.gs`](apps-script/Code.gs).
+3. *Project Settings* (gear) → tick **Show "appsscript.json" manifest file** → open `appsscript.json` in the editor and replace it with [`apps-script/appsscript.json`](apps-script/appsscript.json).
+4. *Project Settings → Script properties* → add any of:
+   - `GEMINI_API_KEY` — free key from **aistudio.google.com** (switches on web research and AI document reading)
+   - `GEMINI_MODEL` — optional, defaults to `gemini-2.5-flash`
+   - `TEAM_KEY` — any passphrase; switches on the shared team library (saved as JSON files in a Drive folder *Hydro Analyzer Library*)
+5. **Deploy → New deployment →** type **Web app**; *Execute as:* **Me**; *Who has access:* **Anyone** → **Deploy** → authorise → copy the **Web app URL** (ends in `/exec`).
+6. Connect the website:
+   - for yourself: *Method & settings → Backend URL*, paste the URL;
+   - for the whole team: put the URL in [`assets/js/config.js`](assets/js/config.js) and push.
+
+After changing `Code.gs` later, use **Deploy → Manage deployments → Edit → New version** so the same URL keeps working.
 
 ## Project layout
 
 ```
-index.html, assets/css, assets/js       static site (no build step)
+index.html, assets/css, assets/js       static site (no build step) — GitHub Pages
 assets/js/engine.js                     scoring, financial model, peer statistics
 assets/js/benchmarks.js                 thresholds, curves, district risk lists, seed peers, policy notes
 assets/js/extract.js                    regex extraction from documents + red-flag signal scan
-netlify/functions/fetch.mjs             /api/fetch   — fetch web pages / PDFs (blocks private addresses)
-netlify/functions/ai.mjs                /api/ai      — Gemini extraction + grounded web research
-netlify/functions/library.mjs           /api/library — team library in Netlify Blobs
+assets/js/config.js                     team-wide backend URL
+apps-script/Code.gs                     backend: link fetching, Gemini AI, team library in Drive
 tests/                                  npm test (node --test)
 ```
 

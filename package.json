@@ -4,6 +4,5 @@
   "private": true,
   "type": "module",
   "description": "Samvardhan Hydropower Project Analyzer - strengths, red flags, peer comparison and investability score for Nepali hydropower projects",
-  "scripts": { "test": "node --test tests/*.test.js" },
-  "dependencies": { "@netlify/blobs": "^11.1.13" }
+  "scripts": { "test": "node --test tests/*.test.js" }
 }

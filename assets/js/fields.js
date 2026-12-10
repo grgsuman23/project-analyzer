@@ -78,3 +78,12 @@ export const FIELDS = [
 ];
 
 export const FIELD_MAP = Object.fromEntries(FIELDS.map((f) => [f.id, f]));
+
+// Field list sent to the AI backend so prompts always match the form.
+export function fieldSpec() {
+  return FIELDS.map((f) => {
+    const opts = f.options ? ` one of [${f.options.filter((o) => o[0] !== "").map((o) => `"${o[0]}"`).join(", ")}]` : "";
+    const t = f.type === "num" ? "number" : f.type === "date" ? "ISO date YYYY-MM-DD (convert Bikram Sambat to AD)" : "string";
+    return `- ${f.id}: ${f.label}${f.unit ? " in " + f.unit : ""} (${t}${opts})`;
+  }).join("\n");
+}
