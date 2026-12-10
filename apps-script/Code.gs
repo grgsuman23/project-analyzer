@@ -11,7 +11,7 @@
  *   1. script.google.com > New project > paste this file (and appsscript.json via Project Settings > Show manifest).
  *   2. Project Settings > Script properties: add
  *        GEMINI_API_KEY  (optional, free from aistudio.google.com — switches on AI research)
- *        GEMINI_MODEL    (optional, default gemini-2.5-flash)
+ *        GEMINI_MODEL    (optional, default gemini-3.5-flash-lite)
  *        TEAM_KEY        (optional, any passphrase — switches on the shared team library)
  *   3. Deploy > New deployment > Web app > Execute as: Me, Who has access: Anyone > Deploy > copy the /exec URL.
  *   4. Paste the URL into the website: Method & settings > Backend URL (or into assets/js/config.js for the whole team).
@@ -27,7 +27,7 @@ function doGet(e) {
   const p = (e && e.parameter) || {};
   try {
     if (p.action === 'fetch') return out_(fetchUrl_(p.url));
-    return out_({ ok: true, ai: !!prop_('GEMINI_API_KEY'), model: prop_('GEMINI_MODEL') || 'gemini-2.5-flash', team: !!prop_('TEAM_KEY') });
+    return out_({ ok: true, ai: !!prop_('GEMINI_API_KEY'), model: prop_('GEMINI_MODEL') || 'gemini-3.5-flash-lite', team: !!prop_('TEAM_KEY') });
   } catch (err) { return out_({ error: String(err.message || err) }); }
 }
 
@@ -112,7 +112,7 @@ function extractLinks_(html, base) {
 // ------------------------------------------------------------------ AI (Gemini)
 function gemini_(payload) {
   const key = prop_('GEMINI_API_KEY');
-  const model = prop_('GEMINI_MODEL') || 'gemini-2.5-flash';
+  const model = prop_('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
   const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + encodeURIComponent(key), {
     method: 'post', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true });
   const data = JSON.parse(res.getContentText() || '{}');

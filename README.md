@@ -39,7 +39,7 @@ About five minutes, once. Free; runs under your Google account.
 3. *Project Settings* (gear) → tick **Show "appsscript.json" manifest file** → open `appsscript.json` in the editor and replace it with [`apps-script/appsscript.json`](apps-script/appsscript.json).
 4. *Project Settings → Script properties* → add any of:
    - `GEMINI_API_KEY` — free key from **aistudio.google.com** (switches on web research and AI document reading)
-   - `GEMINI_MODEL` — optional, defaults to `gemini-2.5-flash`
+   - `GEMINI_MODEL` — optional, defaults to `gemini-3.5-flash-lite`
    - `TEAM_KEY` — any passphrase; switches on the shared team library (saved as JSON files in a Drive folder *Hydro Analyzer Library*)
 5. **Deploy → New deployment →** type **Web app**; *Execute as:* **Me**; *Who has access:* **Anyone** → **Deploy** → authorise → copy the **Web app URL** (ends in `/exec`).
 6. Connect the website:
