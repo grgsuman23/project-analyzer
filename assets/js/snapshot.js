@@ -141,7 +141,7 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   for (const x of ok) {
     if (x.kind === "ai") { files.push("web research"); continue; }
     if (x.url && x.kind !== "pdf") { const h = new URL(x.url).hostname.replace(/^www\./, ""); sites[h] = (sites[h] || 0) + 1; }
-    else files.push(x.name.slice(0, 40));
+    else { const n = x.name.replace(/\.pdf$/i, "").replace(/[-_]+/g, " "); files.push(n.length > 48 ? n.slice(0, 47) + "…" : n); }
   }
   const uniq = [...Object.entries(sites).map(([h, n]) => (n > 1 ? `${h} (${n} pages)` : h)), ...new Set(files)].slice(0, 6);
   const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
