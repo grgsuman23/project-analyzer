@@ -81,11 +81,17 @@ export function extractFields(rawText, source = "document") {
   };
 
   // capacity
-  let h = after(text, /(installed|plant|project|total|generating)\s+capacity/i, /([\d,]+(?:\.\d+)?)\s*(MW|megawatt)/i, 80);
+  let h = after(text, /(installed|plant|project|total|generating)\s+capacity/i, /([\d,]+(?:\.\d+)?)[\s-]*(MW|megawatts?)\b/i, 80);
   if (h) set("mw", parseFloat(h.match[1].replace(/,/g, "")), h.snippet, "high");
   else {
-    const all = [...text.matchAll(/([\d]+(?:\.\d+)?)\s*(?:MW|megawatt)\b/gi)].map((m) => parseFloat(m[1])).filter((v) => v > 0.5 && v < 2000);
-    if (all.length) { const freq = {}; all.forEach((v) => (freq[v] = (freq[v] || 0) + 1)); const best = Object.entries(freq).sort((a, b) => b[1] - a[1])[0]; set("mw", parseFloat(best[0]), `Most frequent MW figure in ${source}`, "low"); }
+    // most frequent MW figure; ties go to the one mentioned first (headline / opening paragraph)
+    const hits = [...text.matchAll(/([\d]+(?:\.\d+)?)[\s-]*(?:MW|megawatts?)\b/gi)].map((m) => ({ v: parseFloat(m[1]), i: m.index })).filter((x) => x.v > 0.5 && x.v < 2000);
+    if (hits.length) {
+      const stat = {};
+      hits.forEach((x) => { const k = String(x.v); stat[k] = stat[k] || { v: x.v, n: 0, first: x.i }; stat[k].n++; });
+      const best = Object.values(stat).sort((a, b) => b.n - a.n || a.first - b.first)[0];
+      set("mw", best.v, snippetAt(text, best.first), "low");
+    }
   }
 
   // name
@@ -102,8 +108,18 @@ export function extractFields(rawText, source = "document") {
   // energy
   h = after(text, /(annual|average annual|net|contract|saleable|deemed|total)\s+(contract\s+)?(energy|generation)/i, /([\d,]+(?:\.\d+)?)\s*(GWh|gigawatt|MWh)/i, 100);
   if (h) { let v = parseFloat(h.match[1].replace(/,/g, "")); if (/mwh/i.test(h.match[2])) v /= 1000; set("energyGWh", v, h.snippet, "high"); }
-  h = after(text, /dry\s+(season\s+)?(energy|generation)/i, /([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i, 80);
-  if (h) { let v = parseFloat(h.match[1].replace(/,/g, "")); if (/mwh/i.test(h.match[2])) v /= 1000; set("dryGWh", v, h.snippet, "high"); }
+  const GWH = String.raw`([\d,]+(?:\.\d+)?)\s*(GWh|gigawatt[- ]hours?|million\s+units|MWh)`;
+  const toGWh = (n, u) => { let v = parseFloat(n.replace(/,/g, "")); if (/mwh/i.test(u)) v /= 1000; return v; };
+  if (!out.energyGWh) {
+    const m = text.match(new RegExp(GWH + String.raw`[^.]{0,50}?(annual|per\s+year|a\s+year|yearly|each\s+year)`, "i"));
+    if (m) set("energyGWh", toGWh(m[1], m[2]), snippetAt(text, m.index), "medium");
+  }
+  h = after(text, /dry[\s-]+(season\s+)?(energy|generation|output)/i, new RegExp(GWH, "i"), 80);
+  if (h) set("dryGWh", toGWh(h.match[1], h.match[2]), h.snippet, "high");
+  if (!out.dryGWh) {
+    const m = text.match(new RegExp(GWH + String.raw`[^.]{0,80}?(during|in)\s+the\s+dry[\s-]+season`, "i"));
+    if (m) set("dryGWh", toGWh(m[1], m[2]), snippetAt(text, m.index), "medium");
+  }
   if (!out.dryGWh) {
     h = after(text, /dry\s+(season\s+)?(energy|generation)/i, /(\d{1,2}(?:\.\d+)?)\s*%/, 80);
     if (h && out.energyGWh) set("dryGWh", (out.energyGWh.value * parseFloat(h.match[1])) / 100, h.snippet, "medium");
@@ -146,6 +162,10 @@ export function extractFields(rawText, source = "document") {
   // cost & financing
   h = after(text, /(total|estimated|revised)?\s*project\s+cost|cost\s+of\s+the\s+project|total\s+(investment|cost)/i, MONEY, 140);
   if (h) set("costCr", moneyToCrore(h.match[1], h.match[2]), h.snippet, "high");
+  if (!out.costCr) {
+    h = after(text, /(estimated|total)\s+(investment|cost)(\s+requirement)?|estimated\s+to\s+cost|investment\s+(requirement\s+)?of|will\s+cost/i, MONEY, 60);
+    if (h) set("costCr", moneyToCrore(h.match[1], h.match[2]), h.snippet, "medium");
+  }
   h = text.match(/(debt\s*(?:to|[:\/-])?\s*equity|D\s*[:\/]\s*E)\s*(ratio)?\s*(of)?\s*[:\-]?\s*(\d{2}(?:\.\d+)?)\s*[:\/]\s*(\d{2}(?:\.\d+)?)/i);
   if (h) set("debtPct", parseFloat(h[4]), snippetAt(text, h.index), "high");
   else {
