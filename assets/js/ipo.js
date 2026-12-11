@@ -1,4 +1,4 @@
-import { IPO_STAGES } from "./benchmarks.js";
+import { IPO_STAGES } from "./benchmarks.js?v=35";
 
 // IPO status: listed on NEPSE (via Merolagani's listed-company list) or found in SEBON's
 // IPO application (pipeline) / approved lists, which SEBON publishes as PDFs.

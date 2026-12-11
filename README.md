@@ -65,3 +65,7 @@ tests/                                  npm test (node --test)
 Policy context and thresholds were set in December 2026 (NEA Rs 8.40 / 4.80 tariff, take-or-pay debate, PPA queue, curtailment, 3-year promoter lock-in). All thresholds, weights, model assumptions and district hazard lists are editable in **Method & settings**; the defaults live in `assets/js/benchmarks.js`.
 
 *For internal analysis and discussion; not investment advice.*
+
+## Releasing an update
+
+Run `node scripts/bump-version.mjs` before committing. It stamps the script URLs with a new version so browsers load the update at once.
