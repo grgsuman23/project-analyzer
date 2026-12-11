@@ -66,8 +66,103 @@ function fetchUrl_(url) {
   const isPdf = ctype.indexOf('pdf') >= 0 || (bytes.length > 4 && bytes[0] === 37 && bytes[1] === 80 && bytes[2] === 68 && bytes[3] === 70);
   if (isPdf) return { kind: 'pdf', url: url, bytes: bytes.length, base64: Utilities.base64Encode(bytes) };
   const html = blob.getDataAsString('UTF-8');
+  // JSON (a site's data feed pasted as a link): turn it into "Label: value" lines
+  if (ctype.indexOf('json') >= 0 || /^\s*[\[{]/.test(html)) {
+    try { const lines = []; jsonToText_(JSON.parse(html), '', lines, 0); return { kind: 'html', url: url, title: url.split('/').pop(), text: lines.join('\n').slice(0, 400000), links: pdfLinks_(html) }; } catch (e) { /* not JSON after all */ }
+  }
   const title = decode_((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [, ''])[1]).trim();
-  return { kind: 'html', url: url, title: title, text: htmlToText_(html).slice(0, 400000), links: extractLinks_(html, url) };
+  const text = htmlToText_(html);
+  // Single-page apps send an empty shell and load their content from a JSON API with JavaScript.
+  if (text.length < 400 && /<script[^>]+src=/i.test(html)) {
+    try {
+      const spa = spa_(html, url);
+      if (spa && spa.text.length > text.length) return { kind: 'html', url: url, title: title, text: (title + '\n' + spa.text).slice(0, 400000), links: spa.links, spa: spa.endpoints };
+    } catch (e) { /* fall back to the shell */ }
+  }
+  return { kind: 'html', url: url, title: title, text: text.slice(0, 400000), links: extractLinks_(html, url) };
+}
+
+// ---- single-page apps: find the JSON API the page's JavaScript calls, and read it
+const SKIP_EP_ = /login|logout|auth|token|register|signup|sign-up|subscribe|newsletter|admin|upload|delete|contact|apply|otp|password|user|cart|checkout|search|captcha|track|analytics|popup|testimonial|partner|gallery|social|career|vacanc/i;
+function humanize_(k) {
+  const w = String(k).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_\-]+/g, ' ').trim().toLowerCase();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+function jsonToText_(v, k, lines, depth) {
+  if (depth > 8 || lines.length > 6000 || v === null || v === undefined) return;
+  if (Array.isArray(v)) { v.forEach(function (x) { jsonToText_(x, k, lines, depth + 1); }); return; }
+  if (typeof v === 'object') {
+    // {label: "Installed Capacity", value: "31 MW"} -> "Installed Capacity: 31 MW"
+    const lk = ['label', 'title', 'name', 'key', 'heading'].filter(function (x) { return typeof v[x] === 'string'; })[0];
+    const vk = ['value', 'count', 'number', 'stat', 'figure', 'amount'].filter(function (x) { return v[x] !== undefined && v[x] !== null && typeof v[x] !== 'object'; })[0];
+    if (lk && vk && Object.keys(v).length <= 8) { lines.push(String(v[lk]).trim() + ': ' + String(v[vk]).trim() + (typeof v.unit === 'string' ? ' ' + v.unit : (typeof v.suffix === 'string' ? v.suffix : ''))); return; }
+    Object.keys(v).forEach(function (kk) {
+      if (/^(_id|__v|id|uuid|slug|created_?at|updated_?at|display_?order|order|image|images|image_?url|thumbnail|gallery|tags|icon|color|is_?featured|is_?active|status_code|password|token)$/i.test(kk)) return;
+      jsonToText_(v[kk], kk, lines, depth + 1);
+    });
+    lines.push('');
+    return;
+  }
+  let s = String(v);
+  if (/^https?:\/\//i.test(s) && !/\.pdf(\?|$)/i.test(s)) return;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) s = s.slice(0, 10);
+  if (/<[a-z][\s\S]*>/i.test(s)) s = htmlToText_(s);
+  if (!s.trim() || /^(true|false)$/.test(s)) return;
+  const label = k && !/^\d+$/.test(k) ? humanize_(k) : '';
+  if (s.length > 160 || s.indexOf('\n') >= 0) { if (label) lines.push(label); lines.push(s); }
+  else lines.push(label ? label + ': ' + s : s);
+}
+function pdfLinks_(text) {
+  const out = [], seen = {};
+  (String(text).match(/https?:\/\/[^"'\s<>]+\.pdf(?:\?[^"'\s<>]*)?/gi) || []).forEach(function (u) {
+    u = u.replace(/\\\//g, '/');
+    if (!seen[u] && out.length < 20) { seen[u] = true; out.push({ href: u, text: decodeURIComponent(u.split('/').pop().split('?')[0]), pdf: true }); }
+  });
+  return out;
+}
+function spa_(html, pageUrl) {
+  const origin = pageUrl.match(/^https?:\/\/[^\/]+/i)[0];
+  const host = origin.replace(/^https?:\/\//, '');
+  const srcs = [];
+  html.replace(/<script[^>]+src\s*=\s*["']([^"']+\.m?js[^"']*)["']/gi, function (_, src) { const u = absUrl_(src, pageUrl); if (u && u.indexOf(origin) === 0 && srcs.length < 3) srcs.push(u); return _; });
+  if (!srcs.length) return null;
+  const opt = { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SamvardhanHydroAnalyzer/1.0)' } };
+  const get = function (urls) { return UrlFetchApp.fetchAll(urls.map(function (u) { return Object.assign({ url: u }, opt); })).map(function (r) { return r.getResponseCode() < 400 ? r.getContentText() : ''; }); };
+  let js = get(srcs);
+  // lazily-loaded chunks named in the main bundle ("assets/HomeIndex-Dtm_m79R.js"); prefer content pages
+  const chunks = {};
+  js.join('\n').replace(/["'`(\/]((?:assets\/|static\/js\/|_next\/static\/chunks\/)?[\w.-]+\.js)["'`)]/g, function (_, f) { chunks[f.split('/').pop()] = 1; return _; });
+  const base = srcs[0].replace(/[^\/]+$/, '');
+  const names = Object.keys(chunks).filter(function (n) { return !/^vendor|^index|polyfill|runtime|framework|motion|icon/i.test(n); })
+    .sort(function (a, b) { const r = /project|home|about|salient|feature|progress|cms|invest|overview|detail|report|download|notice/i; return Number(r.test(b)) - Number(r.test(a)); }).slice(0, 25);
+  if (names.length) js = js.concat(get(names.map(function (n) { return base + n; })));
+  const all = js.join('\n');
+  // API bases: absolute ".../api/v1" URLs, else this origin + "/api/v1"
+  const bases = {};
+  (all.match(/https?:\/\/[a-z0-9.-]+(?::\d+)?\/api(?:\/v\d+)?(?=["'`\/])/gi) || []).forEach(function (b) { if (!PRIVATE_.some(function (rx) { return rx.test(b.replace(/^https?:\/\/|[:\/].*$/g, '')); })) bases[b] = 1; });
+  if (!Object.keys(bases).length && /["'`]\/api\/v\d+/.test(all)) bases[origin + all.match(/["'`](\/api\/v\d+)/)[1]] = 1;
+  const baseList = Object.keys(bases).filter(function (b) { return b.indexOf(host.replace(/^www\./, '')) >= 0; }).concat(Object.keys(bases)).filter(function (b, i, a) { return a.indexOf(b) === i; }).slice(0, 2);
+  if (!baseList.length) return null;
+  // endpoint paths used with GET: api.get("/projects"), `${API}/projects?…`, fetch(`${base}/hero-stats`)
+  const eps = {};
+  const add = function (pth) { pth = pth.replace(/^\/+|\/+$/g, '').replace(/^api\/v\d+\//, ''); if (pth && !/[:${}]/.test(pth) && !SKIP_EP_.test(pth) && pth.length < 60) eps[pth] = 1; };
+  all.replace(/\.get\(\s*[`'"]\/?([a-z][a-z0-9_\/-]{2,60})[`'"?]/gi, function (_, p) { add(p); return _; });
+  all.replace(/\$\{[\w.$]{1,60}\}\/([a-z][a-z0-9_\/-]{2,60})[`?'"]/gi, function (_, p) { add(p); return _; });
+  all.replace(/\/api\/v\d+\/([a-z][a-z0-9_\/-]{2,60})[`?'"]/gi, function (_, p) { add(p); return _; });
+  const pri = /project|salient|feature|progress|construction|company|about|stat|hero|investor|report|download|notice|milestone|brochure|overview|financial/i;
+  const list = Object.keys(eps).sort(function (a, b) { return Number(pri.test(b)) - Number(pri.test(a)); }).slice(0, 25);
+  if (!list.length) return null;
+  const urls = list.map(function (p) { return baseList[0] + '/' + p; });
+  const res = UrlFetchApp.fetchAll(urls.map(function (u) { return Object.assign({ url: u, headers: { 'Accept': 'application/json', 'User-Agent': opt.headers['User-Agent'] } }, { muteHttpExceptions: true }); }));
+  const lines = [], used = [], linkText = [];
+  res.forEach(function (r, i) {
+    if (r.getResponseCode() >= 400) return;
+    const body = r.getContentText();
+    if (body.length > 3000000 || !/^\s*[\[{]/.test(body)) return;
+    try { const before = lines.length; lines.push('## ' + humanize_(list[i].replace(/\//g, ' '))); jsonToText_(JSON.parse(body), '', lines, 0); if (lines.length - before > 2) { used.push(list[i]); linkText.push(body); } else lines.length = before; } catch (e) { /* skip */ }
+  });
+  if (!used.length) return null;
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n'), links: pdfLinks_(linkText.join('\n')), endpoints: used };
 }
 
 function decode_(s) {

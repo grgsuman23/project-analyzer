@@ -1,0 +1,39 @@
+  {
+    href: 'https://cdn.x.com/brochure.pdf',
+    text: 'brochure.pdf',
+    pdf: true
+  }
+]
+Bajra Energy Ventures
+## Hero stats
+Installed Capacity: 31 MW
+
+## Projects
+Message: ok
+Title: Bajra Madi Hydropower Project (31 MW)
+Location: Kaski, Gandaki Province, Nepal
+Project type: Run-of-River Hydropower
+Capacity: 31 MW
+River: Madi River
+Project status: Under Construction
+Expected commercial operation date: 2028-10-18
+Developer: Bajra Energy Ventures Pvt. Ltd.
+License status: Generation License Obtained
+Power purchase agreement status: Signed
+Construction progress: 0
+Headrace tunnel: Inverted D-shape, 4018.29 m + 1577.38 m
+Net head: 145.15 m
+Penstock pipe: Steel (E350), 3 m dia., 329.357 m length
+Transmission line: 132 kV Single Circuit, 10 km, ACSR WOLF 150 mm2
+Content
+Gross Head
+ 152.6 m
+ Annual Energy
+ 182.6 GWh
+ b
+
+## Project progress
+Title: Civil works
+Percent: 35%
+
+

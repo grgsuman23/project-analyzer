@@ -158,6 +158,26 @@ export function extractFields(rawText, source = "document") {
     const km = (n, u) => parseFloat(String(n).replace(/,/g, "")) / (/^m$/i.test(u) ? 1000 : 1);
     let r = line(/^head\s*race\s+(pipe(?:\s*line)?|tunnel|canal|conduit)\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
     if (r) { set("headraceKm", Math.round(km(r.m[2], r.m[3]) * 100) / 100, r.l, "high"); set("headraceType", /tunnel/i.test(r.m[1]) ? "tunnel" : /canal/i.test(r.m[1]) ? "canal" : "pipe", r.l, "high"); }
+    // "Headrace tunnel: Inverted D-shape, 4018.29 m + 1577.38 m" -> sum of the segment lengths
+    r = line(/^head\s*race\s+(tunnel|pipe(?:\s*line)?|canal|conduit)\s*:\s*(.+)$/i);
+    if (r) {
+      const segs = [...r.m[2].matchAll(/([\d,]+(?:\.\d+)?)\s*(km|m)\b(?!\s*(?:dia|diameter|wide|width|high|height))/gi)].map((x) => km(x[1], x[2])).filter((v) => v >= 0.1 && v < 30);
+      if (segs.length) { set("headraceKm", Math.round(segs.reduce((a, b) => a + b, 0) * 100) / 100, r.l, "high"); set("headraceType", /tunnel/i.test(r.m[1]) ? "tunnel" : /canal/i.test(r.m[1]) ? "canal" : "pipe", r.l, "high"); }
+    }
+    // "Penstock pipe: Steel (E350), 3 m dia., 329.357 m length"
+    r = line(/^penstock(?:\s+pipe(?:\s*line)?)?\s*:\s*(.+)$/i);
+    if (r) {
+      const lm = r.m[1].match(/([\d,]+(?:\.\d+)?)\s*(km|m)\s+(?:long|length)|length\s*[:=-]?\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
+      const vals = lm ? [km(lm[1] || lm[3], lm[2] || lm[4])] : [...r.m[1].matchAll(/([\d,]+(?:\.\d+)?)\s*(km|m)\b(?!\s*(?:dia|diameter))/gi)].map((x) => km(x[1], x[2])).filter((v) => v >= 0.02 && v < 10);
+      if (vals.length) set("penstockKm", Math.round(Math.max(...vals) * 100) / 100, r.l, "high");
+    }
+    // "Transmission line: 132 kV Single Circuit, 10 km"
+    r = line(/^(?:transmission|evacuation)\s+line\s*:\s*.*?([\d,]+(?:\.\d+)?)\s*km\b/i);
+    if (r) set("txLineKm", parseFloat(r.m[1].replace(/,/g, "")), r.l, "high");
+    r = line(/^(?:developer|developed\s+by|project\s+developer|promoter\s+company|proponent|owner|company\s+name)\s*:\s*([A-Z][A-Za-z&.,'\- ]{2,80}?(?:Private\s+Limited|Pvt\.?\s*Ltd\.?|Limited|Ltd\.?|Company))\s*\.?$/i);
+    if (r) set("company", r.m[1].trim(), r.l, "high");
+    r = line(/^(?:ppa|power\s+purchase\s+agreement)(?:\s+status)?\s*:\s*(signed|concluded|executed|done|completed)\b/i);
+    if (r) set("ppaStatus", "signed", r.l, "high");
     r = line(/^(?:head\s*race\s+)?tunnel\s+length\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
     if (r) { set("headraceKm", Math.round(km(r.m[1], r.m[2]) * 1000) / 1000, r.l, "high"); set("headraceType", "tunnel", r.l, "high"); }
     r = line(/^penstock(?:\s+pipe)?\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
@@ -192,7 +212,7 @@ export function extractFields(rawText, source = "document") {
     if (r) { const iso = monthYearIso(r.m[1]); if (iso) { set("ppaStatus", "signed", r.l, "high"); set("ppaDate", iso, r.l, "high"); } }
     r = line(/^generation\s+licen[cs]e\b[^:]{0,20}:\s*(.+)$/i);
     if (r) { const iso = monthYearIso(r.m[1]); if (iso) set("genLicenceDate", iso, r.l, "high"); }
-    r = line(/^(?:required\s+|scheduled\s+)?(?:commercial\s+operation\s+date|R?COD)\b[^:]{0,20}:\s*(.+)$/i);
+    r = line(/^(?:required\s+|scheduled\s+|expected\s+|target(?:ed)?\s+|planned\s+)?(?:commercial\s+operation\s+date|R?COD)\b[^:]{0,20}:\s*(.+)$/i);
     if (r) { const iso = monthYearIso(r.m[1]); if (iso && iso > new Date().toISOString().slice(0, 10)) set("rcod", iso, r.l, "medium"); }
     r = line(/financial\s+closure[^:]{0,40}:\s*(.+)$/i);
     if (r) { const iso = monthYearIso(r.m[1]); if (iso && iso <= new Date().toISOString().slice(0, 10)) set("fcStatus", "yes", r.l, "high"); }
