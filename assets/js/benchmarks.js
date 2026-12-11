@@ -141,7 +141,7 @@ export const DEFAULT_SETTINGS = {
   royaltyEnergyEarlyPct: 2,
   royaltyEnergyLatePct: 10,
   royaltyStepYear: 15,
-  defaultInterestPct: 9.5,
+  defaultInterestPct: 7,
   defaultDebtPct: 70,
   defaultTenorYrs: 12,
   licenceTermYrs: 35,

@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=36";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=36";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=36";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js?v=36";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=36";
-import { buildReport } from "./report.js?v=36";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=36";
-import { findInSebon, ipoFields } from "./ipo.js?v=36";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=37";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=37";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=37";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js?v=37";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=37";
+import { buildReport } from "./report.js?v=37";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=37";
+import { findInSebon, ipoFields } from "./ipo.js?v=37";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -551,13 +551,18 @@ function renderResults() {
     const fin = a.fin;
     if (!fin) body = `<p class="muted">The model needs installed capacity, annual energy and project cost.</p>`;
     else {
+      const mwv = Number(d.mw) || null;
       const tiles = [
-        ["Cost per MW", f1(a.derived.costPerMW) + " cr"], ["Plant load factor", f1(a.derived.plf) + "%"], ["Dry-season share", a.derived.dryShare === null ? "—" : f1(a.derived.dryShare) + "%"],
+        ["Cost per MW", `Rs ${f1(a.derived.costPerMW)} cr <span class="small muted">(NPR ${f1(a.derived.costPerMW * 10, 0)} m)</span>`],
+        ["Revenue per MW, year 1", mwv ? `NPR ${f1((fin.rev1 * 10) / mwv, 1)} m <span class="small muted">(Rs ${f1(fin.rev1 / mwv, 2)} cr)</span>` : "—"],
+        ["Revenue ÷ cost, year 1", a.derived.costPerMW && mwv ? f1((fin.rev1 / mwv / a.derived.costPerMW) * 100) + "%" : "—"],
+        ["Plant load factor", f1(a.derived.plf) + "%"], ["Dry-season share", a.derived.dryShare === null ? "—" : f1(a.derived.dryShare) + "%"],
         ["Year-1 revenue", "Rs " + f1(fin.rev1) + " cr"], ["EBITDA margin", f1(fin.ebitdaMargin1) + "%"], ["Equity IRR", f1(fin.equityIRR) + "%"],
         ["Your IRR at entry price", f1(fin.investorIRR) + "%"], ["Project IRR", f1(fin.projectIRR) + "%"], ["Min / avg DSCR", `${f1(fin.minDSCR, 2)} / ${f1(fin.avgDSCR, 2)}x`],
         ["Equity payback", fin.payback === null ? "> licence" : f1(fin.payback) + " yrs"], ["Debt / equity", `Rs ${f1(fin.debt, 0)} / ${f1(fin.equity, 0)} cr`], ["Model life", fin.years + " yrs"],
       ];
       body = `<div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>
+        <p class="small muted">Revenue per MW is the model's first full operating year: contract energy less the ${f1(a.settings?.energyHaircutPct ?? 5, 0)}% haircut, at the PPA dry/wet tariffs${a.derived.peakPremiumM ? " plus the peaking premium" : ""}, before escalation. The snapshot's per-MW figure uses full contract energy, so it reads slightly higher.</p>
         ${d.claimedEquityIRR ? `<p class="small muted">Developer claims equity IRR of ${f1(d.claimedEquityIRR)}% vs ${f1(fin.equityIRR)}% modelled here.</p>` : ""}
         <h3>Stress tests</h3><div class="table-wrap"><table><thead><tr><th>Scenario</th><th class="num">Equity IRR</th><th class="num">Your IRR</th><th class="num">Min DSCR</th><th class="num">Payback</th></tr></thead><tbody>
         ${a.scenarios.map((x) => `<tr><td>${x.label}</td><td class="num">${f1(x.equityIRR)}%</td><td class="num">${f1(x.investorIRR)}%</td><td class="num" style="${x.minDSCR !== null && x.minDSCR < 1 ? "color:var(--crit);font-weight:700" : ""}">${f1(x.minDSCR, 2)}x</td><td class="num">${x.payback === null ? "—" : f1(x.payback) + " y"}</td></tr>`).join("")}

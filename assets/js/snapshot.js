@@ -1,6 +1,6 @@
 // Investment Snapshot: a one-glance card of strengths and red flags, each with project-vs-peer bars.
-import { peerMetrics, quantile } from "./engine.js?v=36";
-import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=36";
+import { peerMetrics, quantile } from "./engine.js?v=37";
+import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=37";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v) => (v === "" || v === null || v === undefined || !isFinite(Number(v)) ? null : Number(v));
