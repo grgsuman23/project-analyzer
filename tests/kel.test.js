@@ -56,3 +56,12 @@ test("ICRA PDF text with split words and spaced hyphens (Sasha Engineering, Khan
   assert.equal(f.costCr.value, 673.1);
   assert.match(f.name.value, /Khani Khola/);
 });
+
+test("ICRA rationale for Tamor Energy: named project from lower-case prose; cost from a per-MW budget", async () => {
+  const { extractFields, normalise } = await import("../assets/js/extract.js");
+  const t = normalise("R ationale The rating action s factor in the satisfactory progress in the company's under construction 285 - MW Upper Tamor hydropower project (HPP) , a peaking run - of - river (PROR) project. The ratings also draw comfort from the signed PPA for ~255 - MW capacity (generation licence of 285MW). Risks of time/cost escalations (budgeted at NPR 200 million/MW; NPR 34.5 million/GWh). The group also has the 90 - MW Hewa Khola 'A' HPP under Panchathar Power Company Limited and the 44 - MW Super Madi HPP under Super Madi Hydropower Limited. The 285 MW project.");
+  const f = extractFields(t, "ICRA");
+  assert.equal(f.mw.value, 285);
+  assert.equal(f.name.value, "Upper Tamor Hydropower Project");
+  assert.equal(f.costCr.value, 5700);
+});

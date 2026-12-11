@@ -231,13 +231,18 @@ export function extractFields(rawText, source = "document") {
     // most frequent MW figure; ties go to the one mentioned first (headline / opening paragraph)
     const hits = [...text.matchAll(/([\d]+(?:\.\d+)?)[\s-]*(?:MW|megawatts?)\b/gi)].map((m) => ({ v: parseFloat(m[1]), i: m.index })).filter((x) => x.v > 0.5 && x.v < 2000);
     // "the company's 30-MW Khani Khola (Dolakha) Hydropower Project": a capacity tied to a named project
-    const named = text.match(/(\d+(?:\.\d+)?)[\s-]*(?:MW|megawatts?)\s+(?:[A-Z][A-Za-z'-]+\s+){1,5}(?:\([A-Z][A-Za-z ]{2,25}\)\s+)?(?:Hydro[- ]?(?:power|electric(?:ity)?)|HPP|HEP|Small\s+Hydro)/);
+    const named = text.match(/(\d+(?:\.\d+)?)[\s-]*(?:MW|megawatts?)\s+((?:[A-Z][A-Za-z'-]+\s+){1,5}(?:\([A-Z][A-Za-z ]{2,25}\)\s+)?)(?:[Hh]ydro[- ]?(?:power|electric(?:ity)?)|HPP|HEP|[Ss]mall\s+[Hh]ydro)/);
     if (hits.length) {
       const stat = {};
       hits.forEach((x) => { const k = String(x.v); stat[k] = stat[k] || { v: x.v, n: 0, first: x.i }; stat[k].n++; });
       const best = Object.values(stat).sort((a, b) => b.n - a.n || a.first - b.first)[0];
       // the named-project figure counts as medium only when it is also the document's main MW figure (not a neighbour's)
-      if (named && parseFloat(named[1]) === best.v) set("mw", best.v, snippetAt(text, named.index), "medium");
+      if (named && parseFloat(named[1]) === best.v) {
+        set("mw", best.v, snippetAt(text, named.index), "medium");
+        // "285-MW Upper Tamor hydropower project (HPP)" -> the project this document is about
+        const nm = named[2].trim().replace(/\s+/g, " ");
+        if (nm && !/^(The|This|Its|Our|Company|Group)$/i.test(nm)) set("name", `${nm} Hydropower Project`, snippetAt(text, named.index), "medium");
+      }
       else set("mw", best.v, snippetAt(text, best.first), "low");
     }
   }
@@ -245,9 +250,9 @@ export function extractFields(rawText, source = "document") {
   // name
   {
     const cands = {};
-    for (const m of text.matchAll(/([A-Z][A-Za-z\- ]{2,50}?(?:Khola|Nadi|River|Gad|Gadh)?(?:\s*\([A-Z][A-Za-z ]{2,25}\))?\s*(?:Hydro[- ]?electric|Hydropower|Small Hydropower|HEP|HPP)\s*(?:Project)?)/g)) {
+    for (const m of text.matchAll(/([A-Z][A-Za-z\- ]{2,50}?(?:Khola|Nadi|River|Gad|Gadh)?(?:\s*\([A-Z][A-Za-z ]{2,25}\))?\s*(?:[Hh]ydro[- ]?electric|[Hh]ydropower|Small Hydropower|HEP|HPP)\s*(?:[Pp]roject)?)/g)) {
       if (/^\s*(?:Limited|Ltd|Company|Pvt|Private|Co\.)/.test(text.slice(m.index + m[1].length, m.index + m[1].length + 12))) continue; // a company name, not a project
-      const n = m[1].trim().replace(/\s+/g, " ").replace(/^(?:MW|KW|the|a|an|Our|Project|Welcome to)\s+/i, "");
+      const n = m[1].trim().replace(/\s+/g, " ").replace(/^(?:MW|KW|the|a|an|Our|Project|Welcome to)\s+/i, "").replace(/\bhydropower\b/g, "Hydropower").replace(/\bhydroelectric\b/g, "Hydroelectric").replace(/\bproject$/, "Project");
       if (n.split(" ").some((w) => /^[a-z]/.test(w)) || n.split(" ").length < 2) continue; // "Future with Clean Hydropower" is a slogan, not a name
       const k = n.replace(/\s+Project$/, "");
       cands[k] = cands[k] || { n, c: 0, i: m.index };
@@ -506,6 +511,15 @@ export function extractFields(rawText, source = "document") {
 
   if (!out.stage && out.progressPct && out.progressPct.value > 0 && out.progressPct.value < 100) set("stage", "construction", out.progressPct.snippet, "low");
   if (!out.stage && out.progressPct && out.progressPct.value >= 100) set("stage", "operating", out.progressPct.snippet, "low");
+
+  // only a per-MW cost given ("budgeted at NPR 200 million/MW"): total = per-MW × capacity
+  if (!out.costCr && out.mw) {
+    const pm = text.match(/(?:NPR|Rs\.?)\s*~?\s*([\d,]+(?:\.\d+)?)\s*(million|crore|mn|cr)\s*(?:\/|per)\s*MW\b/i);
+    if (pm) {
+      const perMWcr = parseFloat(pm[1].replace(/,/g, "")) / (/^(million|mn)$/i.test(pm[2]) ? 10 : 1);
+      if (perMWcr > 5 && perMWcr < 80) set("costCr", Math.round(perMWcr * out.mw.value * 100) / 100, snippetAt(text, pm.index) + ` (× ${out.mw.value} MW)`, "medium");
+    }
+  }
 
   // investment
   h = after(text, /face\s+value|par\s+value/i, /(?:rs\.?|npr)\s*(\d{2,4})/i, 40);
