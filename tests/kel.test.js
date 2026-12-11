@@ -72,3 +72,9 @@ test("peaking share is not mistaken for the dry-season share", async () => {
   assert.equal(f.energyGWh.value, 1480);
   assert.equal(f.dryGWh, undefined);
 });
+
+test("debt share written as a mix or 'of which is debt financed'", async () => {
+  const { extractFields } = await import("../assets/js/extract.js");
+  assert.equal(extractFields("budgeted at NPR 200 million/MW with a relatively lower debt mix of ~59 % as against up to 75%", "x").debtPct.value, 59);
+  assert.equal(extractFields("The latest estimated project cost is NPR 6,731 million, ~80% of which is debt financed.", "x").debtPct.value, 80);
+});

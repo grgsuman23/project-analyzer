@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=35";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=36";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;

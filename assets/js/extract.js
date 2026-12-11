@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=35";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=36";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -362,6 +362,9 @@ export function extractFields(rawText, source = "document") {
     h = after(text, /(estimated|total)\s+(investment|cost)(\s+requirement)?|estimated\s+to\s+cost|investment\s+(requirement\s+)?of|will\s+cost/i, MONEY, 60);
     if (h) set("costCr", moneyToCrore(h.match[1], h.match[2]), h.snippet, "medium");
   }
+  // "a relatively lower debt mix of ~59%", "~80% of which is debt financed"
+  const dm = text.match(/debt\s+(?:mix|share|component|portion|funding)\s+(?:of\s+)?~?\s*(\d{2}(?:\.\d+)?)\s*%/i) || text.match(/~?\s*(\d{2}(?:\.\d+)?)\s*%\s+of\s+which\s+(?:is|will\s+be)\s+(?:being\s+)?debt[- ]financed/i);
+  if (dm && +dm[1] >= 40 && +dm[1] <= 90) set("debtPct", parseFloat(dm[1]), snippetAt(text, dm.index), "high");
   h = text.match(/(debt\s*(?:to|[:\/-])?\s*equity|D\s*[:\/]\s*E)\s*(ratio)?\s*(of)?\s*[:\-]?\s*(\d{2}(?:\.\d+)?)\s*[:\/]\s*(\d{2}(?:\.\d+)?)/i);
   if (h) set("debtPct", parseFloat(h[4]), snippetAt(text, h.index), "high");
   else {
