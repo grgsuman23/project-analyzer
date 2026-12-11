@@ -5,6 +5,7 @@ import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise }
 import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js";
 import { buildReport } from "./report.js";
 import { buildSnapshot, snapshotPng } from "./snapshot.js";
+import { findInSebon, ipoFields } from "./ipo.js";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -124,7 +125,7 @@ function renderSources() {
   $("#source-list").innerHTML = project.docs.map((d) => {
     const nf = d.fields ? Object.keys(d.fields).length : 0, ne = (d.evidence || []).length;
     const status = d.status === "loading" ? `<span class="spinner"></span> ${esc(d.progress || "reading…")}` : d.status === "error" ? `<span style="color:var(--crit)">${esc(d.error)}</span>` : `${nf} figures · ${ne} signals${d.chars ? ` · ${f1(d.chars / 1000, 0)}k chars` : ""}`;
-    const links = (d.links || []).slice(0, d.kind === "ratings" ? 15 : 14).map((l) => `<button class="chip" data-fetch="${esc(l.href)}" data-tip="${esc(l.href)}">${l.pdf ? "PDF · " : ""}${esc(l.text)}</button>`).join("");
+    const links = (d.links || []).slice(0, d.kind === "ratings" ? 15 : 14).map((l) => d.kind === "ipo" ? `<a class="chip" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a>` : `<button class="chip" data-fetch="${esc(l.href)}" data-tip="${esc(l.href)}">${l.pdf ? "PDF · " : ""}${esc(l.text)}</button>`).join("");
     const sources = (d.sources || []).slice(0, 10).map((s) => `<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>`).join("");
     const actions = [
       d.scanned ? `<button class="btn small" data-ocr="${d.id}" data-tip="Reads scanned pages with OCR in your browser; slow">Run OCR</button>` : "",
@@ -132,7 +133,7 @@ function renderSources() {
       `<button class="btn small" data-remove="${d.id}" aria-label="Remove source">✕</button>`,
     ].join("");
     const groupTable = d.groupRows ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Company</th><th class="num">EPS</th><th class="num">Book value</th><th class="num">P/E</th><th class="num">Last dividend</th></tr></thead><tbody>${d.groupRows.map((r) => r.found ? `<tr><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.symbol)}</a> <span class="muted">${esc(r.name)}</span></td><td class="num" style="${r.eps < 0 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.eps, 2)}</td><td class="num" style="${r.bookValue < 100 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.bookValue, 1)}</td><td class="num">${f1(r.pe, 1)}</td><td class="num">${r.dividendPct !== null && r.dividendPct !== undefined ? f1(r.dividendPct, 1) + "% " + esc((r.dividendFY || "").replace("FY:", "")) : "—"}</td></tr>` : `<tr><td colspan="5" class="muted">${esc(r.query)}: not listed / not found</td></tr>`).join("")}</tbody></table></div>` : "";
-    return `<li><div class="src-head"><span class="src-name" title="${esc(d.url || d.name)}">${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</span><span style="display:flex;gap:4px">${actions}</span></div><div class="muted small">${status}</div>${links ? `<div class="muted small" style="margin-top:6px">${d.kind === "ratings" ? "Rating rationales (newest from each agency is read automatically; click others to add):" : "Documents found on this page:"}</div><div class="chips">${links}</div>` : ""}${sources ? `<div class="chips">${sources}</div>` : ""}${groupTable}</li>`;
+    return `<li><div class="src-head"><span class="src-name" title="${esc(d.url || d.name)}">${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</span><span style="display:flex;gap:4px">${actions}</span></div><div class="muted small">${status}</div>${links ? `<div class="muted small" style="margin-top:6px">${d.kind === "ratings" ? "Rating rationales (newest from each agency is read automatically; click others to add):" : d.kind === "ipo" ? "Checked:" : "Documents found on this page:"}</div><div class="chips">${links}</div>` : ""}${sources ? `<div class="chips">${sources}</div>` : ""}${groupTable}</li>`;
   }).join("");
 }
 
@@ -293,6 +294,7 @@ async function checkAi() {
   $("#btn-research").disabled = !aiEnabled;
   $("#btn-ratings").disabled = !backendInfo.ok;
   $("#btn-group").disabled = !backendInfo.ok;
+  $("#btn-ipo").disabled = !backendInfo.ok;
   renderSources();
 }
 
@@ -349,12 +351,54 @@ async function lookupGroup() {
   afterSourcesChange();
 }
 
+async function sebonPdfText(url) {
+  const j = await apiGet({ action: "fetch", url });
+  if (!j.base64) throw new Error(j.error || "could not download " + url);
+  const bytes = Uint8Array.from(atob(j.base64), (c) => c.charCodeAt(0));
+  return pdfToText(bytes, {});
+}
+
+async function lookupIpo() {
+  const d = effectiveData();
+  const name = d.company || d.name;
+  if (!name) return toast("Enter the company name first.");
+  project.ipoChecked = true;
+  const doc = { id: uid(), name: "IPO status (NEPSE · SEBON)", kind: "ipo", status: "loading", progress: "checking NEPSE listing…" };
+  project.docs.push(doc); renderSources();
+  try {
+    const j = await apiGet({ action: "ipo", q: [d.company, d.name].filter(Boolean).join("|") });
+    const res = { listed: j.listed || null };
+    doc.links = [];
+    if (!res.listed && j.sebon) {
+      res.searched = true;
+      const pipe = j.sebon.pipeline || [], appr = j.sebon.approved || [];
+      const lists = [["pipeline", pipe.find((x) => /stage/i.test(x.title)) || pipe[0]], ["approved", appr[0]], ["approved", appr[1]]];
+      for (const [kind, item] of lists) {
+        if (!item || res[kind]) continue;
+        doc.progress = `reading SEBON ${kind === "pipeline" ? "IPO application list" : "approved list"}…`; renderSources();
+        doc.links.push({ href: item.url, text: `SEBON · ${item.title}` });
+        const text = await sebonPdfText(item.url);
+        let hit = null;
+        for (const n of [d.company || d.name]) { hit = findInSebon(text, n, kind); if (hit) break; }
+        if (hit) { res[kind] = hit; res[kind + "Title"] = item.title; } else if (!res[kind + "Title"]) res[kind + "Title"] = item.title;
+      }
+    }
+    if (res.listed) doc.links.push({ href: res.listed.url, text: `Merolagani · ${res.listed.symbol}` });
+    const out = ipoFields(res);
+    doc.fields = out.fields; doc.evidence = out.evidence;
+    doc.status = "ok"; doc.progress = "";
+    doc.name = "IPO status: " + out.summary;
+  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  afterSourcesChange();
+}
+
 async function autoLookups() {
   if (!backendInfo.ok) return;
   const d = effectiveData();
   if (!project.ratingsChecked && (d.company || d.name)) await lookupRatings();
   const d2 = effectiveData();
   if (!project.groupChecked && d2.groupCompanies) await lookupGroup();
+  if (!project.ipoChecked && (d2.company || d2.name)) await lookupIpo();
 }
 
 async function research() {
@@ -651,6 +695,7 @@ function bind() {
   $("#btn-research").addEventListener("click", research);
   $("#btn-ratings").addEventListener("click", async () => { await lookupRatings(); if (!project.groupChecked && effectiveData().groupCompanies) await lookupGroup(); });
   $("#btn-group").addEventListener("click", lookupGroup);
+  $("#btn-ipo").addEventListener("click", lookupIpo);
   $("#source-list").addEventListener("click", (e) => {
     const t = e.target.closest("button"); if (!t) return;
     if (t.dataset.remove) { project.docs = project.docs.filter((d) => d.id !== t.dataset.remove); docText.delete(t.dataset.remove); afterSourcesChange(); }

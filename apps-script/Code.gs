@@ -32,6 +32,7 @@ function doGet(e) {
     if (p.action === 'fetch') return out_(fetchUrl_(p.url));
     if (p.action === 'ratings') return out_(ratings_(String(p.q || '').split('|')));
     if (p.action === 'group') return out_(group_(String(p.q || '').split('|')));
+    if (p.action === 'ipo') return out_(ipo_(String(p.q || '').split('|')));
     return out_({ ok: true, ai: !!prop_('GEMINI_API_KEY'), model: prop_('GEMINI_MODEL') || 'gemini-3.5-flash-lite', team: !!prop_('TEAM_KEY') });
   } catch (err) { return out_({ error: String(err.message || err) }); }
 }
@@ -117,6 +118,13 @@ function extractLinks_(html, base) {
 // ------------------------------------------------------------------ credit ratings (CARE / ICRA / Infomerics)
 const GENERIC_ = /^(hydro|hydropower|hydroelectric|power|energy|limited|ltd|pvt|private|company|co|khola|nadi|project|jalvidyut|jal|vidyut|urja|nepal|the|and|of|upper|lower|small|mini|bikas|development|group|plant|scheme|hpp|hep)$/i;
 function tokens_(name) { return String(name || '').replace(/\./g, '').toLowerCase().split(/[^a-z0-9]+/).filter(function (t) { return t.length > 1 && !GENERIC_.test(t); }); }
+const LEGAL_ = /^(limited|ltd|pvt|private|company|co|the|and|of|development|dev|plc|inc)$/;
+function words_(name) {
+  return String(name || '').toLowerCase().replace(/\./g, '').split(/[^a-z0-9]+/)
+    .map(function (w) { return /^(hydropower|hydroelectric|hydroelectricity|jalvidyut|hydel)$/.test(w) ? 'hydro' : w; })
+    .filter(function (w) { return w && !LEGAL_.test(w); })
+    .filter(function (w, i, a) { return a.indexOf(w) === i; });
+}
 function getJson_(url) {
   const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SamvardhanHydroAnalyzer/1.0)', 'Accept': 'application/json' } });
   if (res.getResponseCode() >= 400) return null;
@@ -154,6 +162,36 @@ function ratings_(names) {
   return { query: keys, items: good.slice(0, 15) };
 }
 
+// ------------------------------------------------------------------ SEBON IPO lists (pipeline + approved)
+// SEBON publishes these as PDFs; the browser reads the PDFs (pdf.js) and searches them for the company.
+function sebonList_(path) {
+  const res = UrlFetchApp.fetch('https://www.sebon.gov.np/' + path, { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SamvardhanHydroAnalyzer/1.0)' } });
+  if (res.getResponseCode() >= 400) return [];
+  const html = res.getContentText();
+  const rows = html.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+  const out = [];
+  rows.forEach(function (r) {
+    const href = (r.match(/href="([^"]+\.pdf)"/i) || [, ''])[1];
+    if (!href) return;
+    const cells = (r.match(/<td[^>]*>([\s\S]*?)<\/td>/gi) || []).map(function (c) { return decode_(c.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim(); });
+    out.push({ title: cells[0] || '', date: cells[1] || '', url: /^https?:/.test(href) ? href : 'https://www.sebon.gov.np' + (href.charAt(0) === '/' ? '' : '/') + href });
+  });
+  return out;
+}
+function sebon_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('sebon_ipo');
+  if (hit) return JSON.parse(hit);
+  const r = { pipeline: sebonList_('ipo-pipeline').slice(0, 2), approved: sebonList_('ipo-approved').slice(0, 2), asOf: new Date().toISOString().slice(0, 10) };
+  try { cache.put('sebon_ipo', JSON.stringify(r), 21600); } catch (e) { /* ignore */ }
+  return r;
+}
+function ipo_(names) {
+  const g = group_(names);
+  const listed = (g.items || []).filter(function (x) { return x.found; })[0] || null;
+  return { listed: listed, sebon: listed ? null : sebon_() };
+}
+
 // ------------------------------------------------------------------ listed group companies (Merolagani)
 function companyList_() {
   const cache = CacheService.getScriptCache();
@@ -185,17 +223,21 @@ function group_(names) {
     let hit = null;
     if (/^[A-Z0-9]{2,10}$/.test(n)) hit = list.find(function (c) { return c[0] === n; });
     if (!hit) {
-      const tk = tokens_(n);
-      const raw = n.toLowerCase().replace(/\./g, '');
-      let best = null, bestScore = 0;
-      list.forEach(function (c) {
-        const nm = c[1].toLowerCase().replace(/\./g, '');
-        if (!/hydro|power|energy|urja|jalvidyut|vidyut/.test(nm)) return;
-        const sc = tk.length ? tk.filter(function (t) { return new RegExp('\\b' + t + '\\b').test(nm); }).length / tk.length : 0;
-        const bonus = nm.indexOf(raw.replace(/\s+(hydropower|hydro|project|plant|limited|ltd).*$/, '')) === 0 ? 0.2 : 0;
-        if (sc + bonus > bestScore) { bestScore = sc + bonus; best = c; }
-      });
-      if (best && bestScore >= 1) hit = best;
+      // compare word sets: hydro/hydropower/jalvidyut are the same word; legal words are dropped.
+      // "Peoples Power" must NOT match "Peoples Hydropower" (different companies).
+      const q = words_(n);
+      if (q.length) {
+        let best = null, bestExtra = 99;
+        list.forEach(function (c) {
+          const nm = c[1].toLowerCase();
+          if (!/hydro|power|energy|urja|jalvidyut|vidyut/.test(nm)) return;
+          const w = words_(c[1]);
+          if (!q.every(function (t) { return w.indexOf(t) >= 0; })) return;
+          const extra = w.length - q.length;
+          if (extra <= 1 && extra < bestExtra) { bestExtra = extra; best = c; }
+        });
+        hit = best;
+      }
     }
     if (!hit) { out.push({ query: n, found: false }); return; }
     const d = companyDetail_(hit[0]) || {};

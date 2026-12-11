@@ -46,6 +46,8 @@ function tile(t) {
   return `<div class="ss-tile ${t.kind}${t.wide ? " ss-wide" : ""}"><div class="ss-head"><span class="ss-ico">${icon(t.icon)}</span><div><div class="ss-big">${esc(t.headline)}</div>${t.lines.map((l) => `<div class="ss-sub">${esc(l)}</div>`).join("")}</div></div>${t.rows && t.rows.length ? barsHtml(t.rows, t.kind === "good" ? "g" : "r") : ""}</div>`;
 }
 
+const IPO_LABEL = { listed: "Listed on NEPSE", pipeline: "IPO in SEBON pipeline", not_yet: "IPO not yet applied" };
+
 export function snapshotTiles({ a, d, pool, short }) {
   const dv = a.derived, fin = a.fin, s = a.settings;
   const P = peerStats(pool, d.type);
@@ -138,7 +140,7 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   const short = (d.company || d.name || "Project").replace(/\b([A-Z])\.(?=[A-Z])/g, "$1").replace(/\b(Private|Pvt\.?|Limited|Ltd\.?|Company|Co\.)(?=\s|$)/gi, "").replace(/[.\s]+$/, "").replace(/\s+/g, " ").trim();
   const meLabel = short.split(" ")[0].length >= 3 ? short.split(" ")[0] : short;
   const { good, bad, peers } = snapshotTiles({ a, d, pool, short: meLabel });
-  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null, d.rating ? String(d.rating).replace(/\s*\[.*$/, "") : null].filter(Boolean);
+  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null, d.rating ? String(d.rating).replace(/\s*\[.*$/, "") : null, IPO_LABEL[d.ipoStatus] || null].filter(Boolean);
   // group web pages by site; keep PDF / file names; label AI research
   const ok = (docs || []).filter((x) => x.status === "ok");
   const sites = {};
@@ -146,6 +148,7 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   for (const x of ok) {
     if (x.kind === "ai") { files.push("web research"); continue; }
     if (x.kind === "ratings") continue;
+    if (x.kind === "ipo") { files.push(/listed/i.test(x.name) ? "NEPSE listing (Merolagani)" : "SEBON IPO lists"); continue; }
     if (x.kind === "group") { files.push("Merolagani (group financials)"); continue; }
     if (x.url && /careratingsnepal/.test(x.url)) { files.push("CARE Ratings Nepal"); continue; }
     if (x.url && /icranepal/.test(x.url)) { files.push("ICRA Nepal"); continue; }

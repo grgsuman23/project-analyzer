@@ -1,0 +1,82 @@
+// IPO status: listed on NEPSE (via Merolagani's listed-company list) or found in SEBON's
+// IPO application (pipeline) / approved lists, which SEBON publishes as PDFs.
+
+const LEGAL = /^(limited|ltd|pvt|private|company|co|the|and|of|development|dev|plc|inc)$/;
+const HYDRO = /^(hydropower|hydroelectric|hydroelectricity|jalvidyut|hydel)$/;
+
+export function coreWords(name) {
+  const out = [];
+  for (let w of String(name || "").toLowerCase().replace(/\./g, "").split(/[^a-z0-9]+/)) {
+    if (!w) continue;
+    if (HYDRO.test(w)) w = "hydro";
+    if (LEGAL.test(w) || out.includes(w)) continue;
+    out.push(w);
+  }
+  return out;
+}
+
+function normText(text) {
+  return " " + String(text || "").toLowerCase().replace(/\./g, "").split(/[^a-z0-9/:]+/)
+    .map((w) => (HYDRO.test(w) ? "hydro" : w)).filter(Boolean).join(" ") + " ";
+}
+
+/** Find a company in the text of a SEBON IPO PDF. kind: "pipeline" | "approved". */
+export function findInSebon(text, name, kind) {
+  const words = coreWords(name);
+  if (words.length < 2) return null; // too vague to search safely
+  const phrase = " " + words.join(" ") + " ";
+  const norm = normText(text);
+  // the name must start a row: the token before it is the serial number (rejects "Mewa Khola" inside "United Mewa Khola")
+  let at = -1;
+  for (let i = norm.indexOf(phrase); i >= 0; i = norm.indexOf(phrase, i + 1)) {
+    const prev = norm.slice(0, i).trimEnd().split(" ").pop();
+    if (!prev || /^\d{1,3}$/.test(prev)) { at = i; break; }
+  }
+  if (at < 0) return null;
+  // map back to the original text for a readable snippet: find the first distinctive word near the same relative spot
+  const flat = String(text).replace(/\s+/g, " ");
+  const first = words[0];
+  const re = new RegExp(first.split("").join("\\.?"), "ig");
+  const rel = at / norm.length;
+  let best = -1, bestDist = Infinity, m;
+  while ((m = re.exec(flat))) { const d = Math.abs(m.index / flat.length - rel); if (d < bestDist) { bestDist = d; best = m.index; } }
+  const start = best >= 0 ? best : 0;
+  const snippet = flat.slice(start, start + 260).trim();
+  let stage = null;
+  if (kind === "pipeline") {
+    const before = flat.slice(0, start);
+    const st = [...before.matchAll(/Stage\s*(\d)\s*:\s*([A-Za-z ]+?)\s*\(\d+ applications?\)/gi)].pop();
+    if (st) stage = { n: +st[1], label: st[2].trim() };
+  }
+  const date = (snippet.match(/\b(20[78]\d\/\d{2}\/\d{2})\b/) || [])[1] || null;
+  const pricing = (snippet.match(/\b(Par|Premium)\b/) || [])[1] || null;
+  const manager = (snippet.match(/([A-Z][A-Za-z ]+?(?:Capital|Investment Banking|Merchant Banking)[A-Za-z ]*?Limited)/) || [])[1] || null;
+  return { kind, stage, snippet, date, pricing, manager };
+}
+
+/** Turn lookup results into fields + evidence for the analyser. */
+export function ipoFields(res) {
+  const f = {}, ev = [];
+  if (res.listed) {
+    const l = res.listed;
+    const snip = `Listed on NEPSE as ${l.symbol} (${l.name})${l.ltp ? `, last price Rs ${l.ltp}` : ""}`;
+    f.ipoStatus = { value: "listed", snippet: snip, source: "Merolagani (NEPSE listed companies)", confidence: "high" };
+    return { fields: f, evidence: ev, summary: snip };
+  }
+  const hit = res.approved || res.pipeline;
+  if (hit) {
+    const approved = !!res.approved;
+    const years = approved ? 0.5 : hit.stage && hit.stage.n >= 4 ? 1 : 2;
+    const where = approved ? `SEBON IPO approved list (${res.approvedTitle || "latest"})`
+      : `SEBON IPO application list, Stage ${hit.stage ? hit.stage.n + ": " + hit.stage.label : "?"} (${res.pipelineTitle || "latest"})`;
+    f.ipoStatus = { value: "pipeline", snippet: hit.snippet, source: where, confidence: "high" };
+    f.yearsToIPO = { value: String(years), snippet: `Estimated from ${approved ? "SEBON approval" : "pipeline stage"}; edit if you know better`, source: where, confidence: "low" };
+    return { fields: f, evidence: ev, summary: approved ? "IPO approved by SEBON" : `In SEBON IPO pipeline${hit.stage ? ", Stage " + hit.stage.n + " (" + hit.stage.label + ")" : ""}` };
+  }
+  if (res.searched) {
+    const snip = `Not in SEBON's IPO application list (${res.pipelineTitle || "latest"}) or approved list (${res.approvedTitle || "latest"}), and not listed on NEPSE`;
+    f.ipoStatus = { value: "not_yet", snippet: snip, source: "SEBON / Merolagani", confidence: "medium" };
+    return { fields: f, evidence: ev, summary: "Not yet applied for IPO" };
+  }
+  return { fields: f, evidence: ev, summary: "IPO status not checked" };
+}
