@@ -122,8 +122,8 @@ export function snapshotTiles({ a, d, pool, short }) {
   if (d.promoterHealth === "healthy" && d.groupCompanies) good.push({ kind: "good", icon: "users", headline: "Profitable group hydros", lines: [d.promoterNote || "Group's listed hydros are profitable"], rows: [], pri: 52 });
   // credit rating
   const rs = ratingScore(d.rating);
-  if (rs !== null && rs <= 50) bad.push({ kind: "bad", icon: "shield", headline: String(d.rating).replace(/\s*\[.*$/, ""), lines: [rs <= 30 ? "High default risk per rating agency" : "Moderate default risk per rating agency"], rows: [], pri: 62 });
-  else if (rs !== null && rs >= 68) good.push({ kind: "good", icon: "shield", headline: String(d.rating).replace(/\s*\[.*$/, ""), lines: ["Investment-grade credit rating"], rows: [], pri: 60 });
+  if (rs !== null && rs <= 50) bad.push({ kind: "bad", icon: "shield", headline: String(d.rating).replace(/(\S)\s*\[[^\]]*\]?.*$/, "$1"), lines: [rs <= 30 ? "High default risk per rating agency" : "Moderate default risk per rating agency"], rows: [], pri: 62 });
+  else if (rs !== null && rs >= 68) good.push({ kind: "good", icon: "shield", headline: String(d.rating).replace(/(\S)\s*\[[^\]]*\]?.*$/, "$1"), lines: ["Investment-grade credit rating"], rows: [], pri: 60 });
   // location
   if (d.district && (a.settings.geo?.highHazard || DEFAULT_GEO.highHazard).includes(d.district)) bad.push({ kind: "bad", icon: "wave", headline: "Flood-prone district", lines: [`${d.district}: recent flood / GLOF damage to hydropower`], rows: [], pri: 58 });
   // PPA risk
@@ -140,7 +140,7 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   const short = (d.company || d.name || "Project").replace(/\b([A-Z])\.(?=[A-Z])/g, "$1").replace(/\b(Private|Pvt\.?|Limited|Ltd\.?|Company|Co\.)(?=\s|$)/gi, "").replace(/[.\s]+$/, "").replace(/\s+/g, " ").trim();
   const meLabel = short.split(" ")[0].length >= 3 ? short.split(" ")[0] : short;
   const { good, bad, peers } = snapshotTiles({ a, d, pool, short: meLabel });
-  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null, d.rating ? String(d.rating).replace(/\s*\[.*$/, "") : null, IPO_LABEL[d.ipoStatus] || null].filter(Boolean);
+  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null, d.rating ? String(d.rating).replace(/(\S)\s*\[[^\]]*\]?.*$/, "$1") : null, IPO_LABEL[d.ipoStatus] || null].filter(Boolean);
   // group web pages by site; keep PDF / file names; label AI research
   const ok = (docs || []).filter((x) => x.status === "ok");
   const sites = {};
