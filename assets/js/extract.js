@@ -15,6 +15,7 @@ export function normalise(text) {
     .replace(/[\u2013\u2014]/g, "-")
     // PDF text often splits tokens: "CARE - NP", "July 1 5 , 202 5"
     .replace(/CARE\s*-\s*NP/g, "CARE-NP").replace(/ICRANP\s*-\s*IR/g, "ICRANP-IR")
+    .replace(/\bp\s+er\s+(kwh|unit|annum|mw)\b/gi, "per $1").replace(/(\d)\s*M\s+U\b/g, "$1 MU")
     .replace(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d)\s(\d)\b/g, "$1 $2$3")
     .replace(/\b(20\d)\s(\d)\b/g, "$1$2")
     .replace(/(\d)\s+,\s+(20\d\d)/g, "$1, $2")
@@ -352,6 +353,11 @@ export function extractFields(rawText, source = "document") {
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("ppaDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
   const pd = text.match(/(?:power\s+purchase\s+agreement|\bPPA\b)\s*(?:\(PPA\))?\s*(?:date|signed|signing|signed on)?\s*:?\s*((?:20|21)\d{2}[\/.\-]\d{1,2}[\/.\-]\d{1,2})/i);
   if (pd) { const dt = parseDate(pd[1]); if (dt) { set("ppaDate", dt.iso, snippetAt(text, pd.index) + (dt.bs ? " (BS date converted)" : ""), "high"); set("ppaStatus", "signed", snippetAt(text, pd.index), "high"); } }
+  // energy in million units: "218.36 million units (MU) (i.e. 67.21 MU for dry season and 151.15 MU for wet season)"
+  const mud = text.match(/(\d{1,4}(?:\.\d+)?)\s*(?:MU|million\s+units)\s+(?:for|in|during)\s+(?:the\s+)?dry\s+season/i);
+  if (mud) set("dryGWh", parseFloat(mud[1]), snippetAt(text, mud.index), "high");
+  const mut = text.match(/contract(?:ed|ual)?\s+energy[^.]{0,40}?(\d{2,4}(?:\.\d+)?)\s*(?:MU|million\s+units|GWh)/i);
+  if (mut) set("energyGWh", parseFloat(mut[1]), snippetAt(text, mut.index), "medium");
   // value-first: "NPR 4.8 per kWh for the wet season ... and NPR 8.4 per kWh for the dry season"
   for (const m of text.matchAll(/(?:NPR|Rs\.?)\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)\s+(?:for|in|during)\s+(?:the\s+)?(dry|wet|rainy|monsoon)\s+season/gi)) {
     const v = parseFloat(m[1]);
@@ -387,8 +393,8 @@ export function extractFields(rawText, source = "document") {
   if (own) set("promoterGroup", own[1].trim(), snippetAt(text, own.index), "low");
 
   // rating
-  const rt = text.match(/\[?ICRANP(?:-IR)?\]?\s*(?:IPO\s+Grade\s*[1-5][+-]?|L?(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|CARE[- ]NP\s*(?:IPO\s+Grade\s*[1-5][+-]?|(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|IPO\s+Grade\s*[1-5][+-]?/i);
-  if (rt) set("rating", rt[0].replace(/\s+/g, " ").trim(), snippetAt(text, rt.index), "high");
+  const rt = text.match(/\[?ICRANP(?:-IR)?\]?\s*(?:IPO\s+Grade\s*[1-5][+-]?|L?(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|CARE[- ]NP\s*(?:IPO\s+Grade\s*[1-5][+-]?|(?:AAA|AA|A|BBB|BB|B|C|D)(?:\s?[+-](?=[\s\[(,.]|$))?)|IPO\s+Grade\s*[1-5][+-]?/i);
+  if (rt) set("rating", rt[0].replace(/\s+([+-])$/, "$1").replace(/\s+/g, " ").trim(), snippetAt(text, rt.index), "high");
   if (/watch\s+with\s+negative/i.test(text)) set("ratingWatchNeg", "yes", (text.match(/[^.]{0,60}watch\s+with\s+negative[^.]{0,40}/i) || [""])[0]);
 
 
@@ -434,7 +440,7 @@ export function extractFields(rawText, source = "document") {
   if (h) { const dt = parseDate(h.match[1]); if (dt) { set("ppaDate", dt.iso, h.snippet); set("ppaStatus", "signed", h.snippet, "high"); } }
   h = after(text, /generation\s+licen[cs]e\s*(?:date|issued)?\s*:?/i, DATE_RX, 25);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("genLicenceDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
-  mm = text.match(new RegExp(String.raw`R\.?COD\s+of\s+the\s+project\s+(?:is|was)\s+` + DATE_RX.source + String.raw`[^.]{0,20}\.[^.]{0,120}?(?:applied|sought|requested|pending|extension)`, "i"));
+  mm = text.match(new RegExp(String.raw`(?:R\.?COD|required\s+commercial\s+operation\s+date)(?:\s*\(R?\.?COD\))?(?:\s+of\s+the\s+project)?\s+(?:is|was)\s+` + DATE_RX.source + String.raw`[^.]{0,20}\.[^.]{0,120}?(?:applied|sought|requested|pending|extension)`, "i"));
   if (mm) { const dt = parseDate(mm[1]); if (dt) { set("rcodOriginal", dt.iso, snippetAt(text, mm.index, 160), "high"); if (out.rcod && out.rcod.value === dt.iso) delete out.rcod; } }
   h = after(text, /original\s+R\.?COD|initial\s+R\.?COD|R\.?COD\s+(?:as\s+per|in)\s+(?:the\s+)?PPA/i, DATE_RX, 40);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("rcodOriginal", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }

@@ -17,3 +17,19 @@ test("Kabeli Energy site: project districts not the Kathmandu office, new type a
   assert.equal(v("promoterGroup"), "Arun Kabeli Power Limited");
   assert.notEqual(v("stage"), "operating");
 });
+
+test("CARE rationale for Kabeli Energy: BB-, expired RCOD pending extension, seasonal tariffs, energy in MU", () => {
+  const t = `CARE Ratings Nepal Limited (CRNL) has assigned the rating of 'CARE - NP BB - [Double B Minus ]' to the long - term bank facilities of Kabeli Energy Limited ( KE L).
+The estimated cost of the project is Rs. 7,520 Mn for total installed capacity of 37.60 MW (Rs. 200 Mn per MW ) which is proposed to be financed in Debt equity ratio of 60:40.
+T he project's Required Commercial Operation Date (RCOD) was April 07, 2022. KEL has applied for extension of the RCOD for which the approval is pending from NEA.
+The tariff for wet season (Mid - April to Mid - December) is Rs 4.80 p er kWh and for dry season (Mid - December to Mid - April) is Rs 8.40 per kWh with 3% escalation.
+The contracted energy for the project is 218.36 million units (MU) (i.e. 67.21 M U for dry season and 151.15 MU for wet season), at contracted PLF of 66.29%.`;
+  const f = extractFields(t, "CARE");
+  assert.equal(f.rating.value, "CARE-NP BB-");
+  assert.equal(f.rcodOriginal.value, "2022-04-07");
+  assert.equal(f.rcod, undefined);
+  assert.equal(f.wetRate.value, 4.8);
+  assert.equal(f.dryRate.value, 8.4);
+  assert.equal(f.dryGWh.value, 67.21);
+  assert.equal(f.costCr.value, 752);
+});
