@@ -25,6 +25,8 @@ export const FIELDS = [
   { id: "mw", section: "size", label: "Installed capacity", unit: "MW", type: "num" },
   { id: "type", section: "size", label: "Project type", type: "select", options: [["ROR", "Run-of-river (ROR)"], ["PROR", "Peaking ROR / semi-reservoir"], ["Storage", "Storage / reservoir"]] },
   { id: "stage", section: "size", label: "Current stage", type: "select", options: [["", "Unknown"], ["survey", "Survey licence"], ["licence", "Generation licence"], ["ppa", "PPA signed, pre-closure"], ["fc", "Financial closure, pre-construction"], ["construction", "Under construction"], ["operating", "Operating"]] },
+  { id: "codDate", section: "size", label: "Operating since (COD / grid connection)", type: "date", help: "Actual date the plant started supplying the grid" },
+  { id: "actualGWh", section: "size", label: "Actual generation, last 12 months", unit: "GWh", type: "num", help: "For operating plants: energy actually sold to NEA" },
   { id: "energyGWh", section: "size", label: "Annual contract energy", unit: "GWh", type: "num" },
   { id: "dryGWh", section: "size", label: "Dry-season energy", unit: "GWh", type: "num" },
   { id: "grossHead", section: "size", label: "Gross head", unit: "m", type: "num" },

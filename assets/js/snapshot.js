@@ -46,6 +46,8 @@ function tile(t) {
   return `<div class="ss-tile ${t.kind}${t.wide ? " ss-wide" : ""}"><div class="ss-head"><span class="ss-ico">${icon(t.icon)}</span><div><div class="ss-big">${esc(t.headline)}</div>${t.lines.map((l) => `<div class="ss-sub">${esc(l)}</div>`).join("")}</div></div>${t.rows && t.rows.length ? barsHtml(t.rows, t.kind === "good" ? "g" : "r") : ""}</div>`;
 }
 
+const validDate_ = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+const fmtDate = (iso) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 const IPO_LABEL = { listed: "Listed on NEPSE", pipeline: "IPO in SEBON pipeline", not_yet: "IPO not yet applied" };
 
 export function snapshotTiles({ a, d, pool, short }) {
@@ -114,11 +116,18 @@ export function snapshotTiles({ a, d, pool, short }) {
     bad.push({ kind: "bad", icon: "link", headline: "Evacuation", lines, rows: num(d.txProgressPct) !== null ? [{ label: "Line", value: num(d.txProgressPct), display: f(num(d.txProgressPct), 0) + "%", max: 100 }] : [], pri: 88 });
   }
   // schedule
-  if (dv.monthsLate) bad.push({ kind: "bad", icon: "clock", headline: "RCOD expired", lines: [dv.monthsLate > 18 ? "Penalty; delay beyond 18 months erodes escalation" : dv.monthsLate > 6 ? "Penalty; escalations cut from 8 to 7" : "Late-COD penalty to NEA"], rows: [{ label: "Late", value: dv.monthsLate, display: `${f(dv.monthsLate, 0)} mo`, max: Math.max(24, dv.monthsLate) }], pri: 90 });
+  if (dv.monthsLate && d.stage === "operating") bad.push({ kind: "bad", icon: "clock", headline: "COD was late", lines: [dv.monthsLate > 18 ? "Beyond 18 months: escalation and penalty exposure" : dv.monthsLate > 6 ? "Escalations cut from 8 to 7" : "Late-COD penalty to NEA"], rows: [{ label: "Late", value: dv.monthsLate, display: `${f(dv.monthsLate, 0)} mo`, max: Math.max(24, dv.monthsLate) }], pri: 80 });
+  else if (dv.monthsLate) bad.push({ kind: "bad", icon: "clock", headline: "RCOD expired", lines: [dv.monthsLate > 18 ? "Penalty; delay beyond 18 months erodes escalation" : dv.monthsLate > 6 ? "Penalty; escalations cut from 8 to 7" : "Late-COD penalty to NEA"], rows: [{ label: "Late", value: dv.monthsLate, display: `${f(dv.monthsLate, 0)} mo`, max: Math.max(24, dv.monthsLate) }], pri: 90 });
   else if (dv.monthsToRCOD !== null && dv.monthsToRCOD >= 0 && d.stage !== "operating" && num(d.progressPct) !== null && (100 - num(d.progressPct)) * 0.45 > dv.monthsToRCOD)
     bad.push({ kind: "bad", icon: "clock", headline: "Tight RCOD", lines: [`${f(dv.monthsToRCOD, 0)} months left at ${f(num(d.progressPct), 0)}% complete`], rows: [{ label: "Done", value: num(d.progressPct), display: f(num(d.progressPct), 0) + "%", max: 100 }], pri: 86 });
   // promoter
   if (d.promoterHealth === "loss" || d.promoterDelays === "many") bad.push({ kind: "bad", icon: "users", headline: "Weak promoter track record", lines: [d.promoterNote || (d.promoterHealth === "loss" ? "Group's other hydros loss-making" : "Past projects repeatedly delayed")], rows: [], pri: 80 });
+  if (d.stage === "operating") {
+    const g = dv.generationRatio;
+    good.push({ kind: "good", icon: "check", headline: "In operation", lines: [validDate_(d.codDate) ? `Supplying the grid since ${fmtDate(d.codDate)}` : "Built and supplying the grid", "Construction risk behind it"],
+      rows: g !== null && g !== undefined ? [{ label: "Actual", value: g * 100, display: `${f(g * 100, 0)}%`, max: 110 }, { label: "Contract", value: 100, display: "100%", max: 110, ref: true }] : [], pri: 95 });
+  }
+  if (d.stage === "operating" && dv.generationRatio !== null && dv.generationRatio < 0.9) bad.push({ kind: "bad", icon: "trend", headline: `${f(dv.generationRatio * 100, 0)}% of contract energy`, lines: ["Generating below plan"], rows: [], pri: 85 });
   if (d.promoterHealth === "healthy" && d.groupCompanies) good.push({ kind: "good", icon: "users", headline: "Profitable group hydros", lines: [d.promoterNote || "Group's listed hydros are profitable"], rows: [], pri: 52 });
   // credit rating
   const rs = ratingScore(d.rating);

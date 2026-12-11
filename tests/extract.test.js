@@ -150,3 +150,11 @@ Company Limited ( 12.455 MW ) and Joshi Hydropower Development Company Limited (
   assert.equal(f.promoterMW.value, 20.42);
   assert.equal(f.promoterProjects.value, 3);
 });
+
+test("news of grid connection / commercial operation marks the plant operating", () => {
+  const f = extractFields("The 11-megawatt Dudhpokhari Chepe Hydropower Project has been connected to the national transmission system. The project began supplying electricity to the national grid on Friday.", "news");
+  assert.equal(f.stage.value, "operating");
+  const g = extractFields("Commercial production started from the project. The Commercial Operation Date (COD) has been set as October 6, 2025 at 12:00 noon.", "news");
+  assert.equal(g.stage.value, "operating");
+  assert.equal(g.codDate.value, "2025-10-06");
+});

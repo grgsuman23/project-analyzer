@@ -282,7 +282,13 @@ export function extractFields(rawText, source = "document") {
   else if (/land\s+acquisition[^.]{0,60}(ongoing|in progress|pending|remaining)/i.test(text)) set("landStatus", "partial", (text.match(/land\s+acquisition[^.]{0,60}/i) || [""])[0]);
 
   // stage
-  if (/commercial\s+operation\s+(started|commenced|began)|in\s+commercial\s+operation|has\s+been\s+in\s+operation/i.test(text)) set("stage", "operating", "Mentions commercial operation started", "low");
+  const OPER = /commercial\s+(operation|production|generation)\s+(has\s+)?(started|commenced|began|begun)|(started|commenced|began|begun)\s+commercial\s+(operation|production|generation)|in\s+commercial\s+operation|has\s+been\s+in\s+operation|(connected|synchroni[sz]ed)\s+(with|to|into)\s+(the\s+)?(national\s+)?(grid|transmission)|(began|started|begun)\s+supplying\s+electricity\s+to\s+the\s+(national\s+)?grid/i;
+  const op = text.match(OPER);
+  if (op) {
+    set("stage", "operating", snippetAt(text, op.index), "medium");
+    const cd = after(text, /commercial\s+operation\s+date|\bCOD\b\)?\s+(has\s+been\s+)?(set|fixed|declared|achieved)|(connected|synchroni[sz]ed)\s+(with|to)\s+(the\s+)?(national\s+)?grid|commercial\s+(operation|production|generation)\s+(from|since|on)/i, DATE_RX, 80);
+    if (cd) { const dt = parseDate(cd.match[1]); if (dt) set("codDate", dt.iso, cd.snippet + (dt.bs ? " (BS date converted)" : ""), "medium"); }
+  }
   else if (/under\s+construction|construction\s+(work\s+)?(is\s+)?(ongoing|in progress)/i.test(text)) set("stage", "construction", "Mentions construction in progress", "low");
 
   // rating
@@ -369,6 +375,7 @@ export function extractFields(rawText, source = "document") {
   if (mm) set("promoterYears", new Date().getFullYear() - +mm[1], snippetAt(text, mm.index), "low");
 
   if (!out.stage && out.progressPct && out.progressPct.value > 0 && out.progressPct.value < 100) set("stage", "construction", out.progressPct.snippet, "low");
+  if (!out.stage && out.progressPct && out.progressPct.value >= 100) set("stage", "operating", out.progressPct.snippet, "low");
 
   // investment
   h = after(text, /face\s+value|par\s+value/i, /(?:rs\.?|npr)\s*(\d{2,4})/i, 40);

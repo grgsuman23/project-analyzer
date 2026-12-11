@@ -74,3 +74,16 @@ test("IPO stage is scored: later SEBON stages score higher, stuck applications l
   const liq = analyse({ ...base, ipoStage: "1" }).metrics.find((m) => m.id === "liquidity");
   assert.equal(liq.value, 5); // 2 years to IPO + 3-year promoter lock-in
 });
+
+test("operating plants: stage 100, track record, actual vs contract generation, delay frozen at COD", async () => {
+  const { analyse } = await import("../assets/js/engine.js");
+  const base = { mw: 11, type: "ROR", energyGWh: 69.34, dryGWh: 23.9, costCr: 218, ppaStatus: "signed", stage: "operating", rcod: "2025-05-08" };
+  const m = (d, id) => analyse(d).metrics.find((x) => x.id === id);
+  assert.equal(m(base, "stage").score, 100);
+  const twoYrs = new Date(Date.now() - 2 * 365.25 * 864e5).toISOString().slice(0, 10);
+  assert.equal(m({ ...base, codDate: twoYrs }, "opYears").score, 90);
+  assert.equal(m({ ...base, actualGWh: 69.34 }, "generation").score, 100);
+  assert.equal(m({ ...base, actualGWh: 55.5 }, "generation").score, 45); // 80% of contract
+  const late = m({ ...base, codDate: "2026-11-27" }, "late");
+  assert.ok(late.value > 18 && late.value < 20, "≈19 months late at COD vs RCOD");
+});

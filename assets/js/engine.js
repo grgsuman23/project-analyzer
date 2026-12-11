@@ -64,7 +64,12 @@ export function derive(d, s) {
   out.peakRate = peakRateFor(num(d.peakingHours));
   out.peakPremiumM = peakPremium(d, s, out.peakRate); // NPR million a year
   out.revenuePerMWm = mw && E ? ((E * 1e6 * out.avgTariff) / 1e6 + (out.peakPremiumM || 0)) / mw : null;
-  const late = validDate(d.rcodOriginal) && d.stage !== "operating" ? yearsBetween(d.rcodOriginal, new Date()) * 12 : null;
+  // delay vs the PPA's original RCOD: up to today while building; frozen at the actual COD once operating
+  const rcodRef = validDate(d.rcodOriginal) ? d.rcodOriginal : null;
+  const opRef = d.stage === "operating" && validDate(d.codDate) ? (rcodRef || (validDate(d.rcod) ? d.rcod : null)) : null;
+  const late = d.stage === "operating" ? (opRef ? yearsBetween(opRef, d.codDate) * 12 : null) : rcodRef ? yearsBetween(rcodRef, new Date()) * 12 : null;
+  out.yearsOperating = d.stage === "operating" && validDate(d.codDate) ? Math.max(0, yearsBetween(d.codDate, new Date())) : null;
+  out.generationRatio = d.stage === "operating" && has(d.actualGWh) && E ? num(d.actualGWh) / E : null;
   out.monthsLate = late !== null && late > 0 ? late : late !== null ? 0 : null;
   out.entryPremium = has(d.entryPrice) ? num(d.entryPrice) / (num(d.faceValue) || s.faceValue) : null;
   const stageKey = d.ipoStatus === "listed" ? "listed" : d.ipoStage || (d.ipoStatus === "not_yet" ? "not_yet" : null);
@@ -212,8 +217,12 @@ export function buildMetrics(d, s, dv, fin) {
   push(metric("technical", "type", "Project type", 1, type, { ROR: 55, PROR: 80, Storage: 85 }[type], { ROR: "Run-of-river", PROR: "Peaking ROR", Storage: "Storage" }[type],
     "Peaking/storage capability earns dry-season peak tariffs and is favoured in current policy.", "Plain run-of-river is most exposed to wet-season surplus."));
   const stageScore = d.stage === "operating" ? 100 : d.stage === "construction" ? (has(d.progressPct) ? interp([[0, 45], [30, 55], [70, 80], [95, 92]], num(d.progressPct)) : 60) : { fc: 45, ppa: 30, licence: 15, survey: 5 }[d.stage];
-  push(metric("technical", "stage", "Development stage / progress", 3, d.stage, stageScore, d.stage === "construction" && has(d.progressPct) ? `Construction ${num(d.progressPct)}%` : d.stage || "—",
-    "Project is well advanced, so development risk is largely behind it.", "Project is early-stage; most development and construction risk is still ahead."));
+  push(metric("technical", "stage", "Development stage / progress", 3, d.stage, stageScore, d.stage === "construction" && has(d.progressPct) ? `Construction ${num(d.progressPct)}%` : d.stage === "operating" ? (validDate(d.codDate) ? `Operating since ${d.codDate}` : "Operating") : d.stage || "—",
+    d.stage === "operating" ? "Plant is built and supplying the grid: construction and completion risk is behind it." : "Project is well advanced, so development risk is largely behind it.", "Project is early-stage; most development and construction risk is still ahead."));
+  if (dv.yearsOperating !== null) push(metric("technical", "opYears", "Operating track record", 2, dv.yearsOperating, interp(CURVES.yearsOperating, dv.yearsOperating), dv.yearsOperating < 1 ? `${fmtN(dv.yearsOperating * 12, " months", 0)} in operation` : fmtN(dv.yearsOperating, " years in operation"),
+    "Plant has a full operating record across dry and wet seasons.", "Newly commissioned: a full dry season of generation is not yet proven."));
+  if (dv.generationRatio !== null) push(metric("technical", "generation", "Actual vs contract generation", 3, dv.generationRatio, interp(CURVES.generationRatio, dv.generationRatio), `${fmtN(dv.generationRatio * 100, "%", 0)} (${fmtN(num(d.actualGWh), " GWh")} of ${fmtN(num(d.energyGWh), " GWh")})`,
+    "Plant is generating at or near its contract energy.", "Plant is generating well below its contract energy, so revenue and debt cover will fall short of plan."));
   const subScore = { existing: 90, under_construction: 45, planned: 15 }[d.substationStatus];
   push(metric("technical", "grid", "Grid evacuation (substation/line)", 2, d.substationStatus, subScore, { existing: "Existing", under_construction: "Under construction", planned: "Planned" }[d.substationStatus],
     "Connecting substation/line already operates.", "Evacuation depends on a substation or line that is not ready; power may be curtailed."));
@@ -260,7 +269,7 @@ export function buildMetrics(d, s, dv, fin) {
     push(metric("offtake", "rcod", "Time to RCOD vs progress", 2, m, sc, m < 0 ? `RCOD passed ${fmtN(-m, " months", 0)} ago` : `${fmtN(m, " months", 0)} left`,
       "Comfortable time left to meet the required COD.", m < 0 ? "Required COD has passed without operation: PPA penalties and extension risk." : "Little time left to meet RCOD at the current pace; PPA penalties possible."));
   }
-  if (dv.monthsLate !== null) push(metric("offtake", "late", "Delay versus original RCOD", 2, dv.monthsLate, interp(CURVES.monthsLate, dv.monthsLate), dv.monthsLate > 0 ? `${fmtN(dv.monthsLate, " months", 0)} late` : "On time",
+  if (dv.monthsLate !== null) push(metric("offtake", "late", "Delay versus original RCOD", 2, dv.monthsLate, interp(CURVES.monthsLate, dv.monthsLate), dv.monthsLate > 0 ? `${fmtN(dv.monthsLate, " months", 0)} late${d.stage === "operating" ? " at COD" : ""}` : "On time",
     "Within the original RCOD.", "Original RCOD has passed: PPA delay penalties apply and tariff escalation may be lost for the delay period."));
   push(metric("offtake", "fc", "Financial closure", 2, d.fcStatus, d.fcStatus === "yes" ? 90 : d.fcStatus === "no" ? 25 : null, d.fcStatus === "yes" ? `Achieved${d.leadBank ? " (" + d.leadBank + ")" : ""}` : "Not achieved",
     "Debt is committed by a bank consortium.", "Financing is not yet committed."));

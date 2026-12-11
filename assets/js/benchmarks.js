@@ -70,6 +70,9 @@ export const DEFAULT_GEO = {
 
 // Piecewise-linear scoring curves: [[x, score], ...] (score 0-100, interpolated, clamped at ends).
 export const CURVES = {
+  // operating plants
+  yearsOperating: [[0, 70], [1, 80], [2, 90], [3, 100]],
+  generationRatio: [[0.7, 20], [0.8, 45], [0.9, 70], [0.95, 85], [1.0, 100]],
   costPerMW: {
     ROR: [[14, 100], [18, 85], [21, 65], [25, 35], [30, 10]],
     PROR: [[16, 100], [20, 82], [24, 60], [28, 35], [34, 10]],
