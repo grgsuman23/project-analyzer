@@ -33,3 +33,16 @@ The contracted energy for the project is 218.36 million units (MU) (i.e. 67.21 M
   assert.equal(f.dryGWh.value, 67.21);
   assert.equal(f.costCr.value, 752);
 });
+
+test("a rating rationale outranks a company website; template pages lose ties", async () => {
+  const { mergeExtractions } = await import("../assets/js/extract.js");
+  const site = { mw: { value: 25, confidence: "high", w: -1 }, energyGWh: { value: 140, confidence: "low", w: -1 } };
+  const icra = { mw: { value: 30, confidence: "medium", w: 2 }, costCr: { value: 673.1, confidence: "high", w: 2 } };
+  const m = mergeExtractions([site, icra]);
+  assert.equal(m.mw.value, 30);
+  assert.equal(m.costCr.value, 673.1);
+  const plain = mergeExtractions([{ mw: { value: 25, confidence: "high", w: 0 } }, { mw: { value: 30, confidence: "medium", w: 2 } }]);
+  assert.equal(plain.mw.value, 30);
+  const low = mergeExtractions([{ mw: { value: 25, confidence: "medium", w: 0 } }, { mw: { value: 30, confidence: "low", w: 2 } }]);
+  assert.equal(low.mw.value, 25, "a weak count-based figure from a rating PDF does not override an explicit website figure");
+});

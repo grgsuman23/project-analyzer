@@ -550,7 +550,9 @@ export function scanEvidence(rawText, source = "document", maxPerRule = 2) {
 export function mergeExtractions(list) {
   const rank = { high: 3, medium: 2, low: 1 };
   const merged = {};
-  for (const ex of list) for (const [k, v] of Object.entries(ex)) if (!merged[k] || rank[v.confidence] > rank[merged[k].confidence]) merged[k] = v;
+  // confidence first; a rating rationale (w 2) beats a website (w 0) on high/medium figures; templates (w -1) lose ties
+  const score = (v) => rank[v.confidence] + (v.w >= 2 && rank[v.confidence] >= 2 ? 1.1 : 0) + (v.w || 0) * 0.01;
+  for (const ex of list) for (const [k, v] of Object.entries(ex)) if (!merged[k] || score(v) > score(merged[k])) merged[k] = v;
   return merged;
 }
 

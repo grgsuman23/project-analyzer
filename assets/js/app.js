@@ -124,6 +124,7 @@ function onFormInput(e) {
 function renderSources() {
   $("#source-list").innerHTML = project.docs.map((d) => {
     const nf = d.fields ? Object.keys(d.fields).length : 0, ne = (d.evidence || []).length;
+    const tmpl = d.template ? `<div class="small" style="color:var(--warn,#b26a00);margin-top:2px">Looks like an unfinished template (${esc(d.template)}): its figures are treated as weak hints.</div>` : "";
     const status = d.status === "loading" ? `<span class="spinner"></span> ${esc(d.progress || "reading…")}` : d.status === "error" ? `<span style="color:var(--crit)">${esc(d.error)}</span>` : `${nf} figures · ${ne} signals${d.chars ? ` · ${f1(d.chars / 1000, 0)}k chars` : ""}`;
     const links = (d.links || []).slice(0, d.kind === "ratings" ? 15 : 14).map((l) => d.kind === "ipo" ? `<a class="chip" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a>` : `<button class="chip" data-fetch="${esc(l.href)}" data-tip="${esc(l.href)}">${l.pdf ? "PDF · " : ""}${esc(l.text)}</button>`).join("");
     const sources = (d.sources || []).slice(0, 10).map((s) => `<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>`).join("");
@@ -133,7 +134,7 @@ function renderSources() {
       `<button class="btn small" data-remove="${d.id}" aria-label="Remove source">✕</button>`,
     ].join("");
     const groupTable = d.groupRows ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Company</th><th class="num">EPS</th><th class="num">Book value</th><th class="num">P/E</th><th class="num">Last dividend</th></tr></thead><tbody>${d.groupRows.map((r) => r.found ? `<tr><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.symbol)}</a> <span class="muted">${esc(r.name)}</span></td><td class="num" style="${r.eps < 0 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.eps, 2)}</td><td class="num" style="${r.bookValue < 100 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.bookValue, 1)}</td><td class="num">${f1(r.pe, 1)}</td><td class="num">${r.dividendPct !== null && r.dividendPct !== undefined ? f1(r.dividendPct, 1) + "% " + esc((r.dividendFY || "").replace("FY:", "")) : "—"}</td></tr>` : `<tr><td colspan="5" class="muted">${esc(r.query)}: ${r.notTrading ? "not trading yet (IPO pending)" : "not listed / not found"}</td></tr>`).join("")}</tbody></table></div>` : "";
-    return `<li><div class="src-head"><span class="src-name" title="${esc(d.url || d.name)}">${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</span><span style="display:flex;gap:4px">${actions}</span></div><div class="muted small">${status}</div>${links ? `<div class="muted small" style="margin-top:6px">${d.kind === "ratings" ? "Rating rationales (newest from each agency is read automatically; click others to add):" : d.kind === "ipo" ? "Checked:" : "Documents found on this page:"}</div><div class="chips">${links}</div>` : ""}${sources ? `<div class="chips">${sources}</div>` : ""}${groupTable}</li>`;
+    return `<li><div class="src-head"><span class="src-name" title="${esc(d.url || d.name)}">${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</span><span style="display:flex;gap:4px">${actions}</span></div><div class="muted small">${status}</div>${tmpl}${links ? `<div class="muted small" style="margin-top:6px">${d.kind === "ratings" ? "Rating rationales (newest from each agency is read automatically; click others to add):" : d.kind === "ipo" ? "Checked:" : "Documents found on this page:"}</div><div class="chips">${links}</div>` : ""}${sources ? `<div class="chips">${sources}</div>` : ""}${groupTable}</li>`;
   }).join("");
 }
 
@@ -157,6 +158,17 @@ function addDocFromText(doc, text) {
   doc.fields = extractFields(clean, doc.name);
   doc.evidence = scanEvidence(clean, doc.name);
   doc.status = "ok";
+  // A rating agency's rationale outranks a company website on the same figure (capacity, cost, energy…)
+  const host = doc.url ? new URL(doc.url).hostname : "";
+  doc.weight = /careratingsnepal|icranepal|infomericsnepal/i.test(host) || /rating\s+rationale|press\s+release/i.test(doc.name || "") ? 2 : doc.kind === "pdf" ? 1 : 0;
+  // Unfinished website templates ("Location [Rural Municipality], [District]") – keep their figures only as weak hints
+  const ph = clean.match(/\[(?:rural\s+municipality|municipality|district|province|location|company(?:\s+name)?|project(?:\s+name)?|name|address|city|phone|email|year|date|x+)\]|lorem\s+ipsum/gi) || [];
+  if (ph.length) {
+    doc.template = ph.slice(0, 3).join(", ");
+    doc.weight = -1;
+    for (const k of Object.keys(doc.fields)) doc.fields[k] = { ...doc.fields[k], confidence: "low" };
+  }
+  for (const k of Object.keys(doc.fields)) doc.fields[k] = { ...doc.fields[k], w: doc.weight };
   if (doc.kind === "pdf" && doc.pages && clean.replace(/\s/g, "").length / doc.pages < 150) doc.scanned = true;
 }
 
