@@ -325,7 +325,21 @@ async function lookupRatings() {
     const GEN = /^(hydro|hydropower|hydroelectric|power|energy|limited|ltd|pvt|private|company|co|khola|nadi|project|jalvidyut|jal|vidyut|urja|nepal|the|and|of|small|mini|bikas|development|group|plant|scheme|hpp|hep|rating|ratings)$/i;
     const toks = (n) => String(n || "").replace(/\./g, "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 1 && !GEN.test(t));
     const basis = toks(d.company).length ? toks(d.company) : toks(d.name);
+    // When the rated entity's name can be read (CARE gives it; ICRA/Infomerics file titles contain it), it must be the
+    // SAME company: "Kabeli Energy Limited" is not "Arun Kabeli Power Limited" nor "Kabeli Hydropower Company Limited".
+    const LEGAL = /^(limited|ltd|pvt|private|company|co|the|plc|inc|public)$/;
+    const core = (n) => [...new Set(String(n || "").replace(/\./g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+      .map((w) => (/^(hydropower|hydroelectric|hydel|jalvidyut)$/.test(w) ? "hydro" : w)).filter((w) => !LEGAL.test(w)))].sort().join(" ");
+    const entityOf = (r) => {
+      if (r.company) return r.company;
+      const t = String(r.title || "").replace(/[_]+/g, " ").replace(/^[A-Z]\.\s*\d+\s*[-\s]?/, "").replace(/^(PR|Press Release|Rationale)\s*[–-]\s*/i, "").replace(/-/g, " ");
+      const m = t.match(/^(.*?\b(?:Private\s+Limited|Pvt\.?\s*Ltd\.?|Limited|Ltd\.?))\b/i);
+      return m ? m[1] : null;
+    };
+    const myCore = core(d.company);
     const items = (j.items || []).map((r) => {
+      const ent = entityOf(r);
+      if (d.company && ent) return { ...r, match: core(ent) === myCore ? 1 : 0 };
       const hay = " " + (String(r.company || "") + " " + r.title).toLowerCase().replace(/\./g, "").replace(/[^a-z0-9]+/g, " ") + " ";
       return { ...r, match: basis.length ? basis.filter((t) => hay.includes(" " + t + " ")).length / basis.length : 0 };
     }).filter((r) => r.match >= 1).sort((a, b) => String(b.date).localeCompare(String(a.date)));

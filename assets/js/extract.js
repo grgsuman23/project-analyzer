@@ -140,6 +140,16 @@ export function extractFields(rawText, source = "document") {
     out[id] = { value, snippet, source, confidence: conf };
   };
 
+  // design changes: "a design transition from Peaking Run-of-River (PRoR) to Run-of-River (RoR)" -> the new type
+  const tchg = text.match(/(?:transition\w*|convert\w*|conversion|chang\w*|switch\w*|revis\w*|shift\w*)\s+(?:\w+\s+){0,3}from\s+[^.]{0,80}?\bto\s+(?:a\s+)?(Run[- ]of[- ]River|RoR|ROR|Peaking\s+Run[- ]of[- ]River|PRoR|PROR|Storage|Reservoir)\b/i);
+  if (tchg) set("type", /peaking|pror/i.test(tchg[1]) ? "PROR" : /storage|reservoir/i.test(tchg[1]) ? "Storage" : "ROR", snippetAt(text, tchg.index), "high");
+  // "90% Complete", "Approximately 90% of the project work has been completed"
+  const pc = text.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*(?:complete|completed)\b/i) || text.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*of\s+the\s+(?:project|construction)\s+(?:work\s+)?(?:has\s+been\s+|is\s+)?(?:completed|complete|done)/i);
+  if (pc && +pc[1] > 0 && +pc[1] <= 100) set("progressPct", parseFloat(pc[1]), snippetAt(text, pc.index), "medium");
+  // "a subsidiary of Arun Kabeli Power Limited (AKPL)"
+  const sub = text.match(/subsidiary\s+of\s+([A-Z][A-Za-z.&\- ]{2,60}?(?:Limited|Ltd\.?))/);
+  if (sub) { set("promoterGroup", sub[1].trim(), snippetAt(text, sub.index), "medium"); set("groupCompanies", sub[1].trim(), snippetAt(text, sub.index), "medium"); }
+
   // ---- salient-features table (highest priority: explicit label → value)
   {
     const sal = salientLines(rawText);
@@ -147,6 +157,8 @@ export function extractFields(rawText, source = "document") {
     const km = (n, u) => parseFloat(String(n).replace(/,/g, "")) / (/^m$/i.test(u) ? 1000 : 1);
     let r = line(/^head\s*race\s+(pipe(?:\s*line)?|tunnel|canal|conduit)\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
     if (r) { set("headraceKm", Math.round(km(r.m[2], r.m[3]) * 100) / 100, r.l, "high"); set("headraceType", /tunnel/i.test(r.m[1]) ? "tunnel" : /canal/i.test(r.m[1]) ? "canal" : "pipe", r.l, "high"); }
+    r = line(/^(?:head\s*race\s+)?tunnel\s+length\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
+    if (r) { set("headraceKm", Math.round(km(r.m[1], r.m[2]) * 1000) / 1000, r.l, "high"); set("headraceType", "tunnel", r.l, "high"); }
     r = line(/^penstock(?:\s+pipe)?\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
     if (r) { const v = km(r.m[1], r.m[2]); if (v > 0.02 && v < 10) set("penstockKm", Math.round(v * 100) / 100, r.l, "high"); }
     r = line(/^transmission\s+line\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
@@ -280,16 +292,25 @@ export function extractFields(rawText, source = "document") {
   if (cont) set("epcContractor", cont.match[1].trim(), cont.snippet, "low");
 
   // district / river
-  const dcount = {};
   const allNames = [...ALL_DISTRICTS, ...Object.keys(DISTRICT_ALIASES)];
+  const DALT = allNames.map((dn) => dn.replace(/ /g, "\\s+")).join("|");
+  // 1) explicit: "Panchthar & Taplejung Districts", "Taplejung district", "District: Gorkha"
+  const dx = text.match(new RegExp(`\\b(${DALT})(?:\\s*(?:&|and|,)\\s*(?:${DALT}))?\\s+districts?\\b`, "i")) || text.match(new RegExp(`\\bdistricts?\\s*(?:\\/\\s*province)?\\s*:\\s*(${DALT})\\b`, "i"));
+  if (dx) { const raw = allNames.find((n) => new RegExp(`^${n.replace(/ /g, "\\s+")}$`, "i").test(dx[1])) || dx[1]; set("district", DISTRICT_ALIASES[raw] || raw, snippetAt(text, dx.index), "high"); }
+  // 2) otherwise count mentions, ignoring office addresses and "x km east of Kathmandu"
+  const dtext = text
+    .replace(/\b\d+(?:\.\d+)?\s*(?:km|kilomet\w*)\s+(?:\(?aerial\)?\s*)?(?:north|south|east|west)[a-z-]*\s+(?:of|from)\s+[A-Z][a-z]+/gi, " ")
+    .replace(/\b(?:from|to|via)\s+Kathmandu\b/gi, " ")
+    .replace(/[^\n]*(?:@|\+977|\btel\b|phone|p\.?\s*o\.?\s*box|head\s*office|corporate\s+office|registered\s+office|contact\s+us)[^\n]*/gi, " ");
+  const dcount = {};
   for (const dn of allNames) {
     const re = new RegExp(`\\b${dn.replace(/ /g, "\\s+")}\\b`, "g");
-    const c = (text.match(re) || []).length;
+    const c = (dtext.match(re) || []).length;
     if (c) { const canon = DISTRICT_ALIASES[dn] || dn; dcount[canon] = (dcount[canon] || 0) + c; }
   }
-  const dbest = Object.entries(dcount).sort((a, b) => b[1] - a[1])[0];
-  if (dbest && !["Kathmandu", "Lalitpur"].includes(dbest[0]) || (dbest && Object.keys(dcount).length === 1)) set("district", dbest[0], `Mentioned ${dbest[1]}× in ${source}`, "medium");
-  else if (dbest) { const alt = Object.entries(dcount).filter(([k]) => !["Kathmandu", "Lalitpur"].includes(k)).sort((a, b) => b[1] - a[1])[0]; if (alt) set("district", alt[0], `Mentioned ${alt[1]}× in ${source}`, "low"); }
+  const VALLEY = ["Kathmandu", "Lalitpur", "Bhaktapur"]; // head offices sit here; never a project district by count alone
+  const dbest = Object.entries(dcount).filter(([k]) => !VALLEY.includes(k)).sort((a, b) => b[1] - a[1])[0];
+  if (dbest) set("district", dbest[0], `Mentioned ${dbest[1]}× in ${source}`, Object.keys(dcount).length === 1 ? "medium" : "low");
   const rv = text.match(/\b(?:on|of|from)\s+(?:the\s+)?([A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s(?:River|Khola|Nadi|Gad))/);
   if (rv) set("river", rv[1], snippetAt(text, rv.index), "medium");
 
