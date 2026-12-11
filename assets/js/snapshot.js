@@ -104,10 +104,21 @@ export function snapshotTiles({ a, d, pool, short }) {
   if (d.headraceType === "tunnel") good.push({ kind: "good", icon: "shield", headline: num(d.headraceKm) ? `${f(num(d.headraceKm))} km tunnel` : "Tunnel headrace", lines: ["Underground waterway", "Protected from floods, landslides, rockfall"], rows: [], pri: 64 });
   if (num(d.penstockKm) !== null && num(d.penstockKm) > 0 && num(d.penstockKm) <= 0.8) good.push({ kind: "good", icon: "check", headline: `${f(num(d.penstockKm), 2)} km penstock`, lines: ["Short exposed steel line"], rows: [{ label: me, value: num(d.penstockKm), display: f(num(d.penstockKm), 2) }, ...peerRow(P.penstockKm, 2)], pri: 54 });
   if (d.stage === "construction" && num(d.progressPct) >= 60) good.push({ kind: "good", icon: "gauge", headline: `${f(num(d.progressPct), 0)}% built`, lines: ["Most construction risk behind it"], rows: [{ label: "Done", value: num(d.progressPct), display: f(num(d.progressPct), 0) + "%", max: 100 }], pri: 72 });
-  if (d.fcStatus === "yes" && d.stage !== "operating") good.push({ kind: "good", icon: "coin", headline: "Financial closure done", lines: [d.leadBank ? `Lead bank: ${d.leadBank}` : "Debt funding tied up"], rows: [], pri: 48 });
   if (d.ppaStatus === "signed" && d.ppaType !== "take_or_pay" && d.ppaType !== "take_and_pay") good.push({ kind: "good", icon: "shield", headline: "PPA signed", lines: ["Full capacity sold to NEA"], rows: [], pri: 44 });
   if (d.stage !== "operating" && num(d.txProgressPct) !== null && num(d.progressPct) !== null && num(d.txProgressPct) >= num(d.progressPct) - 10 && !["planned", "under_construction"].includes(d.substationStatus))
     good.push({ kind: "good", icon: "link", headline: "Evacuation on track", lines: [`Own line ${f(num(d.txProgressPct), 0)}% vs plant ${f(num(d.progressPct), 0)}%${d.substation ? `; to ${d.substation}` : ""}`], rows: [{ label: "Line", value: num(d.txProgressPct), display: f(num(d.txProgressPct), 0) + "%", max: 100 }], pri: 52 });
+
+  // licence life at COD (PPA terms run 25–30 years; the generation licence is 35)
+  const lic = dv.licenceYearsAtCOD;
+  if (lic !== null && lic !== undefined) {
+    const rows = [{ label: "At COD", value: lic, display: `${f(lic)} yrs`, max: 35 }, { label: "PPA", value: 30, display: "30 yrs", max: 35 }];
+    if (lic >= 29.5) good.push({ kind: "good", icon: "clock", headline: `${f(lic)} yrs licence left at COD`, lines: ["Full 30-year PPA life ahead"], rows, pri: 58 });
+    else if (lic < 25) bad.push({ kind: "bad", icon: "clock", headline: `${f(lic)} yrs licence left at COD`, lines: ["Shorter earning life than a 30-year PPA"], rows, pri: 68 });
+  }
+  // IPO / exit route
+  if (d.ipoStatus === "listed") good.push({ kind: "good", icon: "trend", headline: "Listed on NEPSE", lines: ["Market price and exit after lock-in"], rows: [], pri: 57 });
+  else if (d.ipoStatus === "pipeline" && d.ipoStage) good.push({ kind: "good", icon: "trend", headline: d.ipoStage === "approved" ? "IPO approved by SEBON" : `IPO: SEBON Stage ${d.ipoStage} of 5`, lines: ["Exit route under way", d.ipoStage === "approved" ? "Issue pending" : ({ 1: "Application received", 2: "Under preliminary review", 3: "Comment sent", 4: "Reply received", 5: "Reply under review" })[d.ipoStage] || ""].filter(Boolean),
+    rows: d.ipoStage === "approved" ? [] : [{ label: "Stage", value: +d.ipoStage, display: `${d.ipoStage} / 5`, max: 5 }], pri: 47 });
 
   // technical risks
   if (["pipe", "canal", "mixed"].includes(d.headraceType) && num(d.headraceKm) >= 2) {
@@ -149,16 +160,16 @@ export function snapshotTiles({ a, d, pool, short }) {
 
   good.sort((x, y) => y.pri - x.pri); bad.sort((x, y) => y.pri - x.pri);
   // fill with the analysis' own strong scores so a project is never shown with an empty strengths panel
-  const COVERED = new Set(["plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
+  const COVERED = new Set(["licence", "ipoStage", "plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
   const PICON = { financial: "coin", technical: "bolt", offtake: "shield", promoter: "users", location: "wave", size: "chart", investment: "trend" };
-  if (good.length < 6) {
+  if (good.length < 8) {
     for (const m of [...(a.metrics || [])].filter((m) => m.score >= 75 && !COVERED.has(m.id)).sort((x, y) => y.score * y.weight - x.score * x.weight)) {
-      if (good.length >= 6) break;
+      if (good.length >= 8) break;
       good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10 });
     }
   }
 
-  return { good: arrange(good.slice(0, 6)), bad: bad.slice(0, 6), peers: P };
+  return { good: arrange(good.slice(0, 8)), bad: bad.slice(0, 8), peers: P };
 }
 
 // keep wide tiles at the end so the two-column grid stays tidy
