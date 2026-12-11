@@ -215,9 +215,11 @@ async function fetchUrl(url, depth = 0) {
   if (!/^https?:\/\//i.test(url)) url = "https://" + url;
   if (depth > 0 && project.docs.some((x) => x.url && sameUrl(x.url, url))) return;
   const doc = { id: uid(), name: new URL(url).hostname, url, kind: "html", status: "loading", progress: "fetching…" };
+  const proj = project;
   project.docs.push(doc); renderSources();
   try {
     const j = await apiGet({ action: "fetch", url });
+    if (project !== proj) return; // user started a new analysis meanwhile
     if (j.kind === "pdf") {
       project.docs = project.docs.filter((x) => x !== doc);
       const bytes = Uint8Array.from(atob(j.base64), (c) => c.charCodeAt(0));
@@ -230,9 +232,10 @@ async function fetchUrl(url, depth = 0) {
     addDocFromText(doc, j.text);
     if (!project.manual.website && !effectiveData().website && /\/\/[^/]+\/?$/.test(j.url)) project.manual.website = j.url;
   } catch (e) { doc.status = "error"; doc.error = e.message; }
+  if (project !== proj) return;
   afterSourcesChange();
   if (depth === 0 && doc.status === "ok" && doc.links?.length) await crawlSite(doc);
-  if (depth === 0) await autoLookups();
+  if (depth === 0 && project === proj) await autoLookups();
 }
 
 async function runOcr(docId) {
@@ -301,6 +304,7 @@ async function checkAi() {
 // ------------------------------------------------------------------ credit ratings & group companies
 async function lookupRatings() {
   const d = effectiveData();
+  const proj = project;
   const names = [d.company, d.name].filter(Boolean);
   if (!names.length) return toast("Enter the company or project name first.");
   project.ratingsChecked = true;
@@ -308,28 +312,32 @@ async function lookupRatings() {
   project.docs.push(doc); renderSources();
   try {
     const j = await apiGet({ action: "ratings", q: names.join("|") });
+    if (project !== proj) return;
     const items = j.items || [];
     doc.links = items.map((r) => ({ href: r.url, text: `${r.agency} · ${r.date || "?"} · ${r.title}`, pdf: true }));
     doc.status = "ok";
     doc.progress = "";
     doc.name = items.length ? `Credit ratings: ${items.length} rationale(s) found` : "Credit ratings: none found at CARE, ICRA or Infomerics";
-    afterSourcesChange();
+    if (project === proj) afterSourcesChange();
     // read the newest exact match from each agency
     const best = {};
     for (const r of items) if (r.match >= 1 && (!best[r.agency] || String(r.date) > String(best[r.agency].date))) best[r.agency] = r;
-    for (const r of Object.values(best)) await fetchUrl(r.url, 1);
+    for (const r of Object.values(best)) if (project === proj) await fetchUrl(r.url, 1);
   } catch (e) { doc.status = "error"; doc.error = e.message; afterSourcesChange(); }
 }
 
 async function lookupGroup() {
   const d = effectiveData();
+  const proj = project;
   const names = String(d.groupCompanies || "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
   if (!names.length) return toast("Add the group's other hydro companies (names or NEPSE symbols) in the Promoter section first.");
-  project.groupChecked = true;
+  project.groupChecked = names.join("|");
+  project.docs = project.docs.filter((x) => x.kind !== "group");
   const doc = { id: uid(), name: "Group companies (Merolagani)", kind: "group", status: "loading", progress: "looking up listed group companies…" };
   project.docs.push(doc); renderSources();
   try {
     const j = await apiGet({ action: "group", q: names.join("|") });
+    if (project !== proj) return;
     const rows = (j.items || []);
     const found = rows.filter((r) => r.found && (r.eps !== null || r.bookValue !== null));
     const weak = found.filter((r) => (r.eps !== null && r.eps < 0) || (r.bookValue !== null && r.bookValue < 100));
@@ -360,6 +368,7 @@ async function sebonPdfText(url) {
 
 async function lookupIpo() {
   const d = effectiveData();
+  const proj = project;
   const name = d.company || d.name;
   if (!name) return toast("Enter the company name first.");
   project.ipoChecked = true;
@@ -367,6 +376,7 @@ async function lookupIpo() {
   project.docs.push(doc); renderSources();
   try {
     const j = await apiGet({ action: "ipo", q: [d.company, d.name].filter(Boolean).join("|") });
+    if (project !== proj) return;
     const res = { listed: j.listed || null };
     doc.links = [];
     if (!res.listed && j.sebon) {
@@ -378,6 +388,7 @@ async function lookupIpo() {
         doc.progress = `reading SEBON ${kind === "pipeline" ? "IPO application list" : "approved list"}…`; renderSources();
         doc.links.push({ href: item.url, text: `SEBON · ${item.title}` });
         const text = await sebonPdfText(item.url);
+        if (project !== proj) return;
         let hit = null;
         for (const n of [d.company || d.name]) { hit = findInSebon(text, n, kind); if (hit) break; }
         if (hit) { res[kind] = hit; res[kind + "Title"] = item.title; } else if (!res[kind + "Title"]) res[kind + "Title"] = item.title;
@@ -397,7 +408,8 @@ async function autoLookups() {
   const d = effectiveData();
   if (!project.ratingsChecked && (d.company || d.name)) await lookupRatings();
   const d2 = effectiveData();
-  if (!project.groupChecked && d2.groupCompanies) await lookupGroup();
+  const names = String(d2.groupCompanies || "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean).join("|");
+  if (names && project.groupChecked !== names) await lookupGroup();
   if (!project.ipoChecked && (d2.company || d2.name)) await lookupIpo();
 }
 
@@ -693,7 +705,7 @@ function bind() {
   $("#url-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btn-fetch").click(); });
   $("#btn-paste").addEventListener("click", () => { const t = $("#paste-input").value.trim(); if (!t) return; const doc = { id: uid(), name: `Pasted text ${project.docs.filter((d) => d.kind === "text").length + 1}`, kind: "text" }; project.docs.push(doc); addDocFromText(doc, t); $("#paste-input").value = ""; afterSourcesChange(); });
   $("#btn-research").addEventListener("click", research);
-  $("#btn-ratings").addEventListener("click", async () => { await lookupRatings(); if (!project.groupChecked && effectiveData().groupCompanies) await lookupGroup(); });
+  $("#btn-ratings").addEventListener("click", async () => { await lookupRatings(); await autoLookups(); });
   $("#btn-group").addEventListener("click", lookupGroup);
   $("#btn-ipo").addEventListener("click", lookupIpo);
   $("#source-list").addEventListener("click", (e) => {
