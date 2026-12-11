@@ -241,7 +241,10 @@ function group_(names) {
     }
     if (!hit) { out.push({ query: n, found: false }); return; }
     const d = companyDetail_(hit[0]) || {};
-    out.push(Object.assign({ query: n, found: true, symbol: hit[0], name: hit[1], url: 'https://merolagani.com/CompanyDetail.aspx?symbol=' + hit[0] }, d));
+    const url = 'https://merolagani.com/CompanyDetail.aspx?symbol=' + hit[0];
+    // Merolagani also has pages for companies whose IPO is still pending: no price, no market cap -> not listed yet
+    if (!(d.ltp > 0) && !(d.marketCap > 0)) { out.push({ query: n, found: false, notTrading: true, symbol: hit[0], name: hit[1], url: url }); return; }
+    out.push(Object.assign({ query: n, found: true, symbol: hit[0], name: hit[1], url: url }, d));
   });
   return { items: out };
 }
