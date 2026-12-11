@@ -47,10 +47,10 @@ export function bsToAd(y, m, d) {
 export function parseDate(str) {
   if (!str) return null;
   const s = str.trim();
-  let m = s.match(/\b(20[0-9]{2})[\/.\-](\d{1,2})[\/.\-](\d{1,2})\b/);
+  let m = s.match(/\b((?:20|21)[0-9]{2})[\/.\-](\d{1,2})[\/.\-](\d{1,2})\b/);
   if (m) {
     const y = +m[1], mo = +m[2], d = +m[3];
-    if (y >= 2060 && y <= 2100) return { iso: bsToAd(y, mo, d), bs: true }; // BS year
+    if (y >= 2060 && y <= 2135) return { iso: bsToAd(y, mo, d), bs: true }; // BS year (licence expiries run past 2100 BS)
     if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return { iso: `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`, bs: false };
   }
   m = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})[,.]?\s+(20\d{2})\b/);
@@ -59,7 +59,7 @@ export function parseDate(str) {
   if (m && MONTHS[m[1].slice(0, 3).toLowerCase()] !== undefined) return { iso: new Date(Date.UTC(+m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], +m[2])).toISOString().slice(0, 10), bs: false };
   return null;
 }
-const DATE_RX = /(20[0-9]{2}[\/.\-]\d{1,2}[\/.\-]\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}[,.]?\s+20\d{2}|[A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d{2})/;
+const DATE_RX = /((?:20|21)[0-9]{2}[\/.\-]\d{1,2}[\/.\-]\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}[,.]?\s+20\d{2}|[A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+20\d{2})/;
 
 function snippetAt(text, idx, len = 90) {
   const a = Math.max(0, idx - len), b = Math.min(text.length, idx + len);
@@ -255,6 +255,11 @@ export function extractFields(rawText, source = "document") {
   if (h) set("grossHead", parseFloat(h.match[1].replace(/,/g, "")), h.snippet);
   h = after(text, /design\s+(discharge|flow)/i, /([\d,]+(?:\.\d+)?)\s*(m3\/s|m³\/s|cumecs?|m3\/sec)/i, 60);
   if (h) set("designDischarge", parseFloat(h.match[1].replace(/,/g, "")), h.snippet);
+  // weighted progress tables: "Total Progress 100.00% 81.6%" (weight column, then achieved)
+  const tp = text.match(/total\s+(?:physical\s+|weighted\s+|overall\s+)?progress\s*:?\s*(?:100(?:\.0+)?\s*%\s*)?(\d{1,2}(?:\.\d+)?)\s*%/i);
+  if (tp) set("progressPct", parseFloat(tp[1]), snippetAt(text, tp.index), "high");
+  const tlr = text.match(/\btransmission\s+line(?:\s+works?)?\s+(\d{1,2}(?:\.\d+)?)\s*%\s+(\d{1,3}(?:\.\d+)?)\s*%\s+\d{1,2}(?:\.\d+)?\s*%/i); // weight, individual, weighted
+  if (tlr && +tlr[2] <= 100) set("txProgressPct", parseFloat(tlr[2]), snippetAt(text, tlr.index), "high");
   const vf = text.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*overall\s+(?:project\s+)?progress/i); // "71 % Overall Project Progress"
   if (vf && +vf[1] <= 100) set("progressPct", parseFloat(vf[1]), snippetAt(text, vf.index), "high");
   h = after(text, /(overall|physical|construction|project)\s+(construction\s+)?progress\s*(?:of|is|at|:)?/i, /^[^%\n]{0,12}?(\d{1,3}(?:\.\d+)?)\s*%/, 20);
@@ -324,6 +329,8 @@ export function extractFields(rawText, source = "document") {
   else if (ppaAwait) set("ppaStatus", "applied", snippetAt(text, ppaAwait.index), "medium");
   h = after(text, /(power\s+purchase\s+agreement|\bPPA\b)[^.]{0,40}?(signed|concluded|executed|dated|date)\s*(on|:)?/i, DATE_RX, 60);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("ppaDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
+  const pd = text.match(/(?:power\s+purchase\s+agreement|\bPPA\b)\s*(?:\(PPA\))?\s*(?:date|signed|signing|signed on)?\s*:?\s*((?:20|21)\d{2}[\/.\-]\d{1,2}[\/.\-]\d{1,2})/i);
+  if (pd) { const dt = parseDate(pd[1]); if (dt) { set("ppaDate", dt.iso, snippetAt(text, pd.index) + (dt.bs ? " (BS date converted)" : ""), "high"); set("ppaStatus", "signed", snippetAt(text, pd.index), "high"); } }
   // value-first: "NPR 4.8 per kWh for the wet season ... and NPR 8.4 per kWh for the dry season"
   for (const m of text.matchAll(/(?:NPR|Rs\.?)\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)\s+(?:for|in|during)\s+(?:the\s+)?(dry|wet|rainy|monsoon)\s+season/gi)) {
     const v = parseFloat(m[1]);
@@ -336,7 +343,7 @@ export function extractFields(rawText, source = "document") {
   if (h && parseFloat(h.match[1]) > 2 && parseFloat(h.match[1]) < 15) set("wetRate", parseFloat(h.match[1]), h.snippet);
   h = after(text, /\bR\.?\s?COD\b|required\s+commercial\s+operation\s+date|(scheduled|expected|targeted)\s+(commercial\s+operation|COD)/i, DATE_RX, 80);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("rcod", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
-  h = after(text, /generation\s+licen[cs]e[^.]{0,60}?(issued|obtained|received|dated|granted)\s*(on|:)?/i, DATE_RX, 60);
+  h = after(text, /generation\s+licen[cs]e[^.]{0,60}?(issued|issuance|obtained|received|dated|granted)\s*(on|:)?/i, DATE_RX, 60);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("genLicenceDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
   h = after(text, /generation\s+licen[cs]e[^.]{0,80}?(valid|validity|expir\w*)\s*(up\s*to|till|until|on|:)?/i, DATE_RX, 60);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("genLicenceExpiry", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }

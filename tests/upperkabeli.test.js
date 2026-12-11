@@ -37,3 +37,19 @@ test("home page: company, promoter, equity share, stage", () => {
   assert.equal(v("stage"), "construction");
   assert.notEqual(v("name"), "Future with Clean Hydropower");
 });
+
+test("monthly progress report tables (weighted progress, BS dates)", () => {
+  const t = `Power Purchase Agreement (PPA) 2080/04/02 3 Generation License issuance date 2078-10-05 4 License validity 2113-10-04 5 Required Commercial Operation Date 2083/09/17 Upper Kabeli Hydropower Project
+OVERALL PROGRESS STATUS OF THE PROJECT
+Table 8: Individual and avserage progress up to Bhadra 2083.
+S.N.   Description   Weighted   Individual   In Average   Remarks
+3   Civil Works   57.00%   80.20%   45.7%
+6   Transmission Line   4.00%   75.00%   3.0%
+Total Progress   100.00%   81.6%`;
+  const f = extractFields(t, "MPR");
+  assert.equal(f.progressPct.value, 81.6);
+  assert.equal(f.txProgressPct.value, 75);
+  assert.match(f.rcod.value, /^202[67]-(12|01)-/); // 2083/09/17 BS ≈ 1 Jan 2027
+  assert.match(f.genLicenceDate.value, /^2022-01-/);
+  assert.match(f.genLicenceExpiry.value, /^2057-/);
+});
