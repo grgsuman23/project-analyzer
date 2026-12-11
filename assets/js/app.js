@@ -306,7 +306,12 @@ async function research() {
     const added = (j.peers || []).filter((p) => p.name && p.mw && !peerPool().some((q) => q.name.toLowerCase() === p.name.toLowerCase())).map((p) => ({ ...p, note: "Added by web research — check", fromResearch: true }));
     if (added.length) { customPeers.push(...added); save("ha.peers", customPeers); toast(`${added.length} peer project(s) added from research.`); }
     doc.status = "ok";
-  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  } catch (e) {
+    doc.status = "error";
+    doc.error = /quota|exceeded|RESOURCE_EXHAUSTED|429/i.test(e.message)
+      ? "Web research needs Google Search access, which your free Gemini key doesn't include (quota reached). Paste the rating PDF or news links instead — or click “AI read” on any source."
+      : e.message;
+  }
   afterSourcesChange();
 }
 
