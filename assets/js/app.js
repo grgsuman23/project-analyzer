@@ -313,7 +313,7 @@ async function lookupRatings() {
   try {
     const j = await apiGet({ action: "ratings", q: names.join("|") });
     if (project !== proj) return;
-    const items = j.items || [];
+    const items = (j.items || []).filter((r) => r.match >= 0.5); // drop loose name matches
     doc.links = items.map((r) => ({ href: r.url, text: `${r.agency} · ${r.date || "?"} · ${r.title}`, pdf: true }));
     doc.status = "ok";
     doc.progress = "";

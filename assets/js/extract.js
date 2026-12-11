@@ -98,7 +98,37 @@ export function salientLines(text) {
     } else if (head && line.split(" ").length <= 6) section = head[1].replace(/\s*\(.*\)\s*$/, "").trim();
     else section = "";
   }
+  return out.concat(pairLines(joined));
+}
+
+// Card/grid layouts put the label on one line and the value on the next ("Gross Head" / "192.10 meter").
+// Timelines may put the date first ("July, 2023" / "PPA") – only read that way under a timeline-type heading.
+const MONTH_YEAR = /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)\.?,?\s+(20\d\d)$/i;
+const isDateLine = (l) => MONTH_YEAR.test(l) || /^\d{1,2}(st|nd|rd|th)?\s+[A-Za-z]{3,9},?\s+20\d\d$/.test(l) || /^[A-Za-z]{3,9}\s+\d{1,2},?\s+20\d\d$/.test(l) || /^20\d\d[\/.-]\d{1,2}[\/.-]\d{1,2}$/.test(l);
+const isLabelLine = (l) => /^[A-Za-z][A-Za-z0-9 ()%/&.,'\u2019-]{1,70}$/.test(l) && !/[.!?]$/.test(l) && l.split(/\s+/).length <= 9 && !isDateLine(l) && !/\d{3,}/.test(l);
+const isNumValue = (l) => /^(?:[A-Za-z]{1,5}[- ])?[~\u2248]?\d[\d,]*(?:\.\d+)?\s*[A-Za-z%\u00b3/.\s-]{0,24}$/.test(l);
+const TEXT_LABEL = /^(khola|river|name of (the )?river|operation plan|operation type|type|type of (scheme|project)|scheme|location|district|civil contractor|main contractor|epc contractor|contractor|developer|promoter|lead bank|evacuation sub-?station|sub-?station|ppa|ppa status|ppa type)$/i;
+export function pairLines(text) {
+  const L = String(text || "").split("\n").map((x) => x.replace(/\s+/g, " ").replace(/^[\u2022\-*]\s*/, "").trim()).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < L.length; ) {
+    const a = L[i], b = L[i + 1] || "";
+    if (/timeline|milestone|schedule|chronolog|history/i.test(a) && isLabelLine(a) && isDateLine(b)) {
+      let j = i + 1;
+      while (j + 1 < L.length && isDateLine(L[j]) && isLabelLine(L[j + 1])) { out.push(`${L[j + 1]}: ${L[j]}`); j += 2; }
+      i = j; continue;
+    }
+    if (!a.includes(":") && isLabelLine(a) && b && !b.includes(":") && (isNumValue(b) || isDateLine(b) || (TEXT_LABEL.test(a) && b.length <= 60))) { out.push(`${a}: ${b}`); i += 2; continue; }
+    i++;
+  }
   return out;
+}
+function monthYearIso(v) {
+  const s = String(v || "").trim();
+  const m = s.match(MONTH_YEAR);
+  if (m) { const mo = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[1].slice(0, 3).toLowerCase()); return `${m[m.length - 1]}-${String(mo + 1).padStart(2, "0")}-01`; }
+  const d = parseDate(s);
+  return d ? d.iso : null;
 }
 
 export function extractFields(rawText, source = "document") {
@@ -123,25 +153,38 @@ export function extractFields(rawText, source = "document") {
     if (r) set("txLineKm", km(r.m[1], r.m[2]), r.l, "high");
     r = line(/(?:evacuation|connecting|interconnection|grid)\s+sub[- ]?station\s*:\s*([A-Z][A-Za-z]+(?:\s[A-Z][a-z]+)?)/i);
     if (r) set("substation", r.m[1].replace(/\s+sub[- ]?station$/i, ""), r.l, "high");
-    r = line(/\bgross\s+head\s*:\s*([\d,]+(?:\.\d+)?)\s*m\b/i);
+    r = line(/\bgross\s+head\s*:\s*([\d,]+(?:\.\d+)?)\s*(?:m|meters?|metres?)\b/i);
     if (r) set("grossHead", parseFloat(r.m[1].replace(/,/g, "")), r.l, "high");
-    r = line(/\bnet\s+head\s*:\s*([\d,]+(?:\.\d+)?)\s*m\b/i);
+    r = line(/\bnet\s+head\s*:\s*([\d,]+(?:\.\d+)?)\s*(?:m|meters?|metres?)\b/i);
     if (r) set("netHead", parseFloat(r.m[1].replace(/,/g, "")), r.l, "high");
-    r = line(/\bdesign\s+discharge\s*:\s*([\d,]+(?:\.\d+)?)\s*m\s*3/i);
+    r = line(/\bdesign\s+discharge\b[^:]*:\s*[^\d:]{0,8}([\d,]+(?:\.\d+)?)\s*(?:m\s*3|m\u00b3|cumecs?|cum\s*\/?\s*sec)/i);
     if (r) set("designDischarge", parseFloat(r.m[1]), r.l, "high");
-    r = line(/\binstalled\s+capacity\s*:\s*([\d,]+(?:\.\d+)?)\s*(MW|kW)\b/i);
+    r = line(/^(?:installed\s+|project\s+)?capacity\s*:\s*([\d,]+(?:\.\d+)?)\s*(MW|kW)\b/i) || line(/\binstalled\s+capacity\s*:\s*([\d,]+(?:\.\d+)?)\s*(MW|kW)\b/i);
     if (r) set("mw", parseFloat(r.m[1].replace(/,/g, "")) / (/kw/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
-    r = line(/\bdry\s+(?:season\s+)?energy\s*:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
+    r = line(/\bdry\s+(?:season\s+)?energy\s*:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i) || line(/^dry\b[^:]{0,30}:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
     if (r) set("dryGWh", parseFloat(r.m[1].replace(/,/g, "")) / (/mwh/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
-    r = line(/\b(?:total|annual|net|contract)\s+(?:annual\s+)?energy\s*:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
+    r = line(/\b(?:total|annual|net|contract|ppa|saleable)\s+(?:annual\s+)?energy\b[^:]{0,15}:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
     if (r) set("energyGWh", parseFloat(r.m[1].replace(/,/g, "")) / (/mwh/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
     r = line(/\bproject\s+cost\s+(?:with|including|incl\.?)\s+IDC\s*:\s*(?:rs\.?|npr|nrs\.?)\s*([\d,]+(?:\.\d+)?)\s*(arba|billion|crores?|cr\.?|million|lakhs?)?/i)
       || line(/\b(?:total\s+)?project\s+cost\b[^:]*:\s*(?:rs\.?|npr|nrs\.?)\s*([\d,]+(?:\.\d+)?)\s*(arba|billion|crores?|cr\.?|million|lakhs?)?/i);
     if (r) { const c = moneyToCrore(r.m[1], r.m[2]); if (c) set("costCr", Math.round(c * 100) / 100, r.l, "high"); }
-    r = line(/\b(?:type\s+of\s+(?:scheme|project)|scheme\s+type|project\s+type)\s*:\s*(.+)$/i);
+    r = line(/\b(?:type\s+of\s+(?:scheme|project)|scheme\s+type|project\s+type|operation\s+(?:plan|type|mode))\s*:\s*(.+)$/i);
     if (r) { const t = r.m[1]; if (/peaking|PROR|pondage|semi/i.test(t)) set("type", "PROR", r.l, "high"); else if (/storage|reservoir/i.test(t)) set("type", "Storage", r.l, "high"); else if (/run|RoR/i.test(t)) set("type", "ROR", r.l, "high"); }
     r = line(/\b(?:name\s+of\s+(?:the\s+)?river|river)\s*:\s*([A-Z][A-Za-z]+(?:\s[A-Z][a-z]+)?)/i);
     if (r) set("river", r.m[1].trim(), r.l, "high");
+    r = line(/^khola\s*:\s*([A-Z][a-z]+)(?:\s+khola)?$/i);
+    if (r) set("river", r.m[1] + " Khola", r.l, "high");
+    // timeline / milestone rows
+    r = line(/^(?:PPA|power\s+purchase\s+agreement)(?:\s+(?:signed|signing|date|concluded))?\s*:\s*(.+)$/i);
+    if (r) { const iso = monthYearIso(r.m[1]); if (iso) { set("ppaStatus", "signed", r.l, "high"); set("ppaDate", iso, r.l, "high"); } }
+    r = line(/^generation\s+licen[cs]e\b[^:]{0,20}:\s*(.+)$/i);
+    if (r) { const iso = monthYearIso(r.m[1]); if (iso) set("genLicenceDate", iso, r.l, "high"); }
+    r = line(/^(?:required\s+|scheduled\s+)?(?:commercial\s+operation\s+date|R?COD)\b[^:]{0,20}:\s*(.+)$/i);
+    if (r) { const iso = monthYearIso(r.m[1]); if (iso && iso > new Date().toISOString().slice(0, 10)) set("rcod", iso, r.l, "medium"); }
+    r = line(/financial\s+closure[^:]{0,40}:\s*(.+)$/i);
+    if (r) { const iso = monthYearIso(r.m[1]); if (iso && iso <= new Date().toISOString().slice(0, 10)) set("fcStatus", "yes", r.l, "high"); }
+    r = line(/^(?:civil|main|epc)\s+contractor\s*:\s*([A-Z][A-Za-z&.,\- ]{2,60})$/i);
+    if (r) set("epcContractor", r.m[1].trim(), r.l, "medium");
   }
 
   // capacity
@@ -160,10 +203,24 @@ export function extractFields(rawText, source = "document") {
   }
 
   // name
-  const nm = text.match(/([A-Z][A-Za-z\- ]{2,50}?(?:Khola|Nadi|River|Gad|Gadh)?\s*(?:Hydro[- ]?electric|Hydropower|Small Hydropower|HEP|HPP)\s*(?:Project)?)/);
-  if (nm) set("name", nm[1].trim().replace(/\s+/g, " ").replace(/^(?:MW|KW|the|a|an)\s+/i, ""), snippetAt(text, nm.index), "low");
+  {
+    const cands = {};
+    for (const m of text.matchAll(/([A-Z][A-Za-z\- ]{2,50}?(?:Khola|Nadi|River|Gad|Gadh)?\s*(?:Hydro[- ]?electric|Hydropower|Small Hydropower|HEP|HPP)\s*(?:Project)?)/g)) {
+      const n = m[1].trim().replace(/\s+/g, " ").replace(/^(?:MW|KW|the|a|an|Our|Project|Welcome to)\s+/i, "");
+      if (n.split(" ").some((w) => /^[a-z]/.test(w)) || n.split(" ").length < 2) continue; // "Future with Clean Hydropower" is a slogan, not a name
+      const k = n.replace(/\s+Project$/, "");
+      cands[k] = cands[k] || { n, c: 0, i: m.index };
+      cands[k].c++; if (/Project$/.test(n)) cands[k].n = n;
+    }
+    const best = Object.values(cands).sort((a, b) => b.c - a.c || a.i - b.i)[0];
+    if (best) set("name", best.n, snippetAt(text, best.i), "low");
+  }
   const co = text.match(/((?:[A-Z]\.){1,6}[A-Z]?\.?\s+[A-Za-z&\- ]{2,50}?|[A-Z][A-Za-z&\- ]{2,60}?)(?:Hydropower|Hydro Power|Jalvidyut|Jal Vidyut|Energy|Power|Urja)\s+(?:Company\s+)?(?:Limited|Ltd\.?|Pvt\.? Ltd\.?|Private Limited)/);
   if (co) set("company", co[0].trim().replace(/\s+/g, " "), snippetAt(text, co.index), "medium");
+  else {
+    const c2 = text.match(/\b([A-Z][A-Za-z]+(?:\s[A-Z][A-Za-z]+){0,3}\s(?:Energy|Hydropower|Hydro Power|Power|Urja|Jalvidyut)\s+Company)\b/);
+    if (c2 && !/^(The|Our|Welcome|Nepal Electricity)\b/.test(c2[1])) set("company", c2[1], snippetAt(text, c2.index), "low");
+  }
 
   // type
   if (/peaking\s+run[- ]of[- ](the[- ])?river|\bPROR\b|semi[- ]reservoir|daily\s+pondage/i.test(text)) set("type", "PROR", "Mentions peaking / semi-reservoir", "medium");
@@ -295,7 +352,11 @@ export function extractFields(rawText, source = "document") {
     const cd = after(text, /commercial\s+operation\s+date|\bCOD\b\)?\s+(has\s+been\s+)?(set|fixed|declared|achieved)|(connected|synchroni[sz]ed)\s+(with|to)\s+(the\s+)?(national\s+)?grid|commercial\s+(operation|production|generation)\s+(from|since|on)/i, DATE_RX, 80);
     if (cd) { const dt = parseDate(cd.match[1]); if (dt) set("codDate", dt.iso, cd.snippet + (dt.bs ? " (BS date converted)" : ""), "medium"); }
   }
-  else if (/under\s+construction|construction\s+(work\s+)?(is\s+)?(ongoing|in progress)/i.test(text)) set("stage", "construction", "Mentions construction in progress", "low");
+  else if (/under\s+construction|construction\s+(work\s+)?(is\s+)?(ongoing|in progress)|currently\s+(constructing|building)|construction\s+(began|started|commenced)/i.test(text)) set("stage", "construction", (text.match(/[^.\n]{0,60}(under\s+construction|construction\s+(work\s+)?(is\s+)?(ongoing|in progress)|currently\s+(constructing|building)|construction\s+(began|started|commenced))[^.\n]{0,60}/i) || [""])[0], "low");
+  const eq = text.match(/(\d{1,2}(?:\.\d+)?)\s*%\s*of\s+(?:the\s+)?(?:total\s+)?project\s+cost\s*(?:as\s+|is\s+)?equity|equity\s+(?:contribution|share|portion)\s*(?:of|:|is)?\s*(\d{1,2}(?:\.\d+)?)\s*%/i);
+  if (eq) { const e = parseFloat(eq[1] || eq[2]); if (e >= 10 && e <= 60) set("debtPct", 100 - e, snippetAt(text, eq.index), "medium"); }
+  const own = text.match(/(?:majority[- ]owned|wholly[- ]owned|owned|promoted|backed|sponsored)\s+by\s+([A-Z][A-Za-z0-9&.\-]+(?:\s[A-Z][A-Za-z0-9&.\-]+){0,4})/);
+  if (own) set("promoterGroup", own[1].trim(), snippetAt(text, own.index), "low");
 
   // rating
   const rt = text.match(/\[?ICRANP(?:-IR)?\]?\s*(?:IPO\s+Grade\s*[1-5][+-]?|L?(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|CARE[- ]NP\s*(?:IPO\s+Grade\s*[1-5][+-]?|(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|IPO\s+Grade\s*[1-5][+-]?/i);
@@ -324,6 +385,7 @@ export function extractFields(rawText, source = "document") {
   } else {
     mm = text.match(/([\d,]+(?:\.\d+)?)\s*(km|m)[\s-]+(?:long\s+)?head\s*race\s+(tunnel|pipe|canal)/i);
     if (mm) { set("headraceKm", parseFloat(mm[1].replace(/,/g, "")) / (mm[2].toLowerCase() === "m" ? 1000 : 1), snippetAt(text, mm.index), "medium"); set("headraceType", /tunnel/i.test(mm[3]) ? "tunnel" : /canal/i.test(mm[3]) ? "canal" : "pipe", snippetAt(text, mm.index), "medium"); }
+    else if ((mm = text.match(/(\d+(?:\.\d+)?)\s*(km|kilomet\w*)[\s-]+(?:long\s+)?tunnel/i))) { set("headraceKm", parseFloat(mm[1]), snippetAt(text, mm.index), "medium"); set("headraceType", "tunnel", snippetAt(text, mm.index), "medium"); }
     else if (/head\s*race\s+tunnel/i.test(text)) set("headraceType", "tunnel", (text.match(/[^.\n]{0,60}head\s*race\s+tunnel[^.\n]{0,60}/i) || [""])[0], "low");
     else if (/head\s*race\s+pipe/i.test(text)) set("headraceType", "pipe", (text.match(/[^.\n]{0,60}head\s*race\s+pipe[^.\n]{0,60}/i) || [""])[0], "low");
   }
