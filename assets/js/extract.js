@@ -138,6 +138,7 @@ export function extractFields(rawText, source = "document") {
   const set = (id, value, snippet, conf = "medium") => {
     if (value === null || value === undefined || value === "" || (typeof value === "number" && !isFinite(value))) return;
     if (out[id]) return;
+    if (typeof value === "number" && !Number.isInteger(value)) value = +value.toFixed(id === "costCr" ? 2 : 4); // 712.3145999999999 -> 712.31
     out[id] = { value, snippet, source, confidence: conf };
   };
 
