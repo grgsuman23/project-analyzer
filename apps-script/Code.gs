@@ -140,17 +140,33 @@ function spa_(html, pageUrl) {
   // API bases: absolute ".../api/v1" URLs, else this origin + "/api/v1"
   const bases = {};
   (all.match(/https?:\/\/[a-z0-9.-]+(?::\d+)?\/api(?:\/v\d+)?(?=["'`\/])/gi) || []).forEach(function (b) { if (!PRIVATE_.some(function (rx) { return rx.test(b.replace(/^https?:\/\/|[:\/].*$/g, '')); })) bases[b] = 1; });
-  if (!Object.keys(bases).length && /["'`]\/api\/v\d+/.test(all)) bases[origin + all.match(/["'`](\/api\/v\d+)/)[1]] = 1;
+  // bare API host + version path assembled in code: "api.example.com" … "/api/v1"
+  const ver = (all.match(/["'`](\/api(?:\/v\d+)?)\/?["'`]/) || [, ''])[1];
+  (all.match(/["'`](?:https?:\/\/)?((?:api|cms|admin|backend|server|data)[a-z0-9-]*\.[a-z0-9.-]+\.[a-z]{2,})(?=["'`\/])/gi) || []).forEach(function (h) {
+    const hh = h.replace(/^["'`]/, '').replace(/^https?:\/\//, '');
+    if (!PRIVATE_.some(function (rx) { return rx.test(hh); })) bases['https://' + hh + ver] = 1;
+  });
+  if (!Object.keys(bases).length && ver) bases[origin + ver] = 1;
   const baseList = Object.keys(bases).filter(function (b) { return b.indexOf(host.replace(/^www\./, '')) >= 0; }).concat(Object.keys(bases)).filter(function (b, i, a) { return a.indexOf(b) === i; }).slice(0, 2);
   if (!baseList.length) return null;
   // endpoint paths used with GET: api.get("/projects"), `${API}/projects?…`, fetch(`${base}/hero-stats`)
   const eps = {};
-  const add = function (pth) { pth = pth.replace(/^\/+|\/+$/g, '').replace(/^api\/v\d+\//, ''); if (pth && !/[:${}]/.test(pth) && !SKIP_EP_.test(pth) && pth.length < 60) eps[pth] = 1; };
+  const add = function (pth) {
+    pth = pth.replace(/^\/+|\/+$/g, '').replace(/^api\/v\d+\//, '');
+    if (!pth || pth.length >= 60 || /[:${}]/.test(pth) || SKIP_EP_.test(pth)) return;
+    if (!/^[a-z0-9][a-z0-9_\/-]*$/.test(pth)) return; // REST paths are lower-case; drops library internals like "resetApiState"
+    if (/^(queries|mutations|invalidation|subscriptions|config|content-type|undefined|null|json|text|true|false|default)$/.test(pth)) return;
+    eps[pth] = 1;
+  };
   all.replace(/\.get\(\s*[`'"]\/?([a-z][a-z0-9_\/-]{2,60})[`'"?]/gi, function (_, p) { add(p); return _; });
   all.replace(/\$\{[\w.$]{1,60}\}\/([a-z][a-z0-9_\/-]{2,60})[`?'"]/gi, function (_, p) { add(p); return _; });
   all.replace(/\/api\/v\d+\/([a-z][a-z0-9_\/-]{2,60})[`?'"]/gi, function (_, p) { add(p); return _; });
+  all.replace(/\burl\s*:\s*[`'"]\/([a-z][a-z0-9_\/-]{2,60})[`'"?]/gi, function (_, p) { add(p); return _; }); // RTK Query / axios config
+  all.replace(/=>\s*[`'"]\/([a-z][a-z0-9_\/-]{2,60})[`'"?]/g, function (_, p) { add(p); return _; }); // query: () => "/hero-stats"
+  // resource-name lists (e.g. RTK Query tagTypes: ["projects","hero-stats","project-progress", …]) – tried last
+  (all.match(/\[\s*(?:"[a-z][a-z0-9-]{2,40}"\s*,\s*){3,}"[a-z][a-z0-9-]{2,40}"\s*\]/g) || []).forEach(function (arr) { (arr.match(/"([a-z][a-z0-9-]{2,40})"/g) || []).forEach(function (q) { add(q.replace(/"/g, '')); }); });
   const pri = /project|salient|feature|progress|construction|company|about|stat|hero|investor|report|download|notice|milestone|brochure|overview|financial/i;
-  const list = Object.keys(eps).sort(function (a, b) { return Number(pri.test(b)) - Number(pri.test(a)); }).slice(0, 25);
+  const list = Object.keys(eps).sort(function (a, b) { return Number(pri.test(b)) - Number(pri.test(a)); }).slice(0, 30);
   if (!list.length) return null;
   const urls = list.map(function (p) { return baseList[0] + '/' + p; });
   const res = UrlFetchApp.fetchAll(urls.map(function (u) { return Object.assign({ url: u, headers: { 'Accept': 'application/json', 'User-Agent': opt.headers['User-Agent'] } }, { muteHttpExceptions: true }); }));
