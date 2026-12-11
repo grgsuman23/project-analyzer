@@ -1,5 +1,5 @@
 // Network-first service worker: works offline with the last loaded version, never serves stale API data.
-const CACHE = "hydro-analyzer-v23";
+const CACHE = "hydro-analyzer-v24";
 const SHELL = ["./", "index.html", "assets/css/styles.css", "assets/js/config.js", "assets/js/app.js", "assets/js/engine.js", "assets/js/benchmarks.js", "assets/js/fields.js", "assets/js/extract.js", "assets/js/charts.js", "assets/js/report.js", "assets/js/snapshot.js", "assets/js/ipo.js", "assets/icon.svg", "manifest.webmanifest"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

@@ -97,6 +97,7 @@ export function snapshotTiles({ a, d, pool, short }) {
     if (fin.minDSCR >= 1.4) good.push({ kind: "good", icon: "shield", headline: `${f(fin.minDSCR, 2)}x DSCR`, lines: ["Debt service well covered (modelled)"], rows: [{ label: me, value: fin.minDSCR, display: f(fin.minDSCR, 2) + "x", max: 3 }, { label: "Floor", value: 1.2, display: "1.2x", max: 3 }], pri: 45 });
     else if (fin.minDSCR < 1.15) bad.push({ kind: "bad", icon: "shield", headline: `${f(fin.minDSCR, 2)}x DSCR`, lines: ["Thin debt-service cover (modelled)"], rows: [{ label: me, value: fin.minDSCR, display: f(fin.minDSCR, 2) + "x", max: 3 }, { label: "Floor", value: 1.2, display: "1.2x", max: 3 }], pri: 75 });
   }
+  if (fin && fin.equityIRR !== null && fin.equityIRR >= 15) good.push({ kind: "good", icon: "coin", headline: `${f(fin.equityIRR)}% equity IRR`, lines: ["Healthy return on equity (modelled)"], rows: [{ label: me, value: fin.equityIRR, display: f(fin.equityIRR) + "%", max: 25 }, { label: "Hurdle", value: 13, display: "13%", max: 25 }], pri: 46 });
   if (fin && fin.equityIRR !== null && fin.equityIRR < 11) bad.push({ kind: "bad", icon: "coin", headline: `${f(fin.equityIRR)}% equity IRR`, lines: ["Weak return for the risk (modelled)"], rows: [{ label: me, value: fin.equityIRR, display: f(fin.equityIRR) + "%", max: 25 }, { label: "Hurdle", value: s.investableCutoff ? 13 : 13, display: "13%", max: 25 }], pri: 72 });
   if (num(d.promoterMW) >= 50 && d.promoterHealth !== "loss") good.push({ kind: "good", icon: "users", headline: `${f(num(d.promoterMW), 0)} MW operating`, lines: [`${d.promoterGroup || "Promoter group"} has delivered before`], rows: [], pri: 55 });
 
@@ -159,12 +160,12 @@ export function snapshotTiles({ a, d, pool, short }) {
 
   good.sort((x, y) => y.pri - x.pri); bad.sort((x, y) => y.pri - x.pri);
   // fill with the analysis' own strong scores so a project is never shown with an empty strengths panel
-  const COVERED = new Set(["licence", "ipoStage", "plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
+  const COVERED = new Set(["licence", "ipoStage", "equityIRR", "plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
   const PICON = { financial: "coin", technical: "bolt", offtake: "shield", promoter: "users", location: "wave", size: "chart", investment: "trend" };
   if (good.length < 8) {
     for (const m of [...(a.metrics || [])].filter((m) => m.score >= 75 && !COVERED.has(m.id)).sort((x, y) => y.score * y.weight - x.score * x.weight)) {
       if (good.length >= 8) break;
-      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10 });
+      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: /^[\d.,\s%x—-]+$/.test(String(m.display ?? "")) ? `${m.display} ${m.label.replace(/\s*\(.*\)$/, "").toLowerCase()}`.slice(0, 40) : String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10 });
     }
   }
 
