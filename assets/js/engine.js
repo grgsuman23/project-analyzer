@@ -50,14 +50,17 @@ export function derive(d, s) {
   out.avgTariff = (dryShare / 100) * dryRate + (1 - dryShare / 100) * wetRate;
   out.revenueYield = E && cost ? ((E * 1e6 * out.avgTariff) / 1e7 / cost) * 100 : null; // year-1 revenue / cost
   // licence life left at COD
-  const cod = validDate(d.rcod) ? d.rcod : null;
+  // RCOD in force: the extended one if known, else the original (an extension that is only "applied for" is not in force)
+  const cod = validDate(d.rcod) ? d.rcod : validDate(d.rcodOriginal) ? d.rcodOriginal : null;
   let expiry = validDate(d.genLicenceExpiry) ? d.genLicenceExpiry : null;
   if (!expiry && validDate(d.genLicenceDate)) {
     const e = new Date(d.genLicenceDate); e.setFullYear(e.getFullYear() + s.licenceTermYrs); expiry = e.toISOString().slice(0, 10);
     out.assumptions.push(`Licence expiry assumed ${s.licenceTermYrs} years from generation licence date.`);
   }
   out.licenceExpiry = expiry;
-  out.licenceYearsAtCOD = cod && expiry ? yearsBetween(cod, expiry) : null;
+  const today = new Date().toISOString().slice(0, 10);
+  const codForLife = d.stage === "operating" && validDate(d.codDate) ? d.codDate : cod && cod < today && d.stage !== "operating" ? today : cod; // a missed RCOD means COD is still ahead
+  out.licenceYearsAtCOD = codForLife && expiry ? yearsBetween(codForLife, expiry) : null;
   out.monthsToRCOD = cod ? yearsBetween(new Date(), cod) * 12 : null;
   out.energyPerMW = mw && E ? E / mw : null;
   out.costPerMWm = out.costPerMW !== null ? out.costPerMW * 10 : null; // NPR million per MW

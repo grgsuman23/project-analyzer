@@ -160,12 +160,13 @@ export function snapshotTiles({ a, d, pool, short }) {
 
   good.sort((x, y) => y.pri - x.pri); bad.sort((x, y) => y.pri - x.pri);
   // fill with the analysis' own strong scores so a project is never shown with an empty strengths panel
-  const COVERED = new Set(["licence", "ipoStage", "equityIRR", "plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
+  const COVERED = new Set(["entryPremium", "investorIRR", "liquidity", "size", "type", "licence", "ipoStage", "equityIRR", "plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
   const PICON = { financial: "coin", technical: "bolt", offtake: "shield", promoter: "users", location: "wave", size: "chart", investment: "trend" };
-  if (good.length < 8) {
+  const NICE = { revenueYield: (m) => `${m.display} revenue yield`, payback: (m) => `${m.display} payback`, promoterYears: (m) => `${m.display} in hydropower`, promoterProjects: (m) => `${m.display} projects operated` };
+  if (good.length < 6) {
     for (const m of [...(a.metrics || [])].filter((m) => m.score >= 75 && !COVERED.has(m.id)).sort((x, y) => y.score * y.weight - x.score * x.weight)) {
-      if (good.length >= 8) break;
-      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: /^[\d.,\s%x—-]+$/.test(String(m.display ?? "")) ? `${m.display} ${m.label.replace(/\s*\(.*\)$/, "").toLowerCase()}`.slice(0, 40) : String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10 });
+      if (good.length >= 6) break;
+      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: NICE[m.id] ? NICE[m.id](m) : /^[\d.,\s%x—-]+$/.test(String(m.display ?? "")) ? `${m.display} ${m.label.replace(/\s*\(.*\)$/, "").toLowerCase()}`.slice(0, 40) : String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10 });
     }
   }
 

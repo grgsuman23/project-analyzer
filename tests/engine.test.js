@@ -87,3 +87,10 @@ test("operating plants: stage 100, track record, actual vs contract generation, 
   const late = m({ ...base, codDate: "2026-11-27" }, "late");
   assert.ok(late.value > 18 && late.value < 20, "≈19 months late at COD vs RCOD");
 });
+
+test("an original RCOD that has passed (extension only applied for) counts as the RCOD in force", async () => {
+  const { analyse } = await import("../assets/js/engine.js");
+  const a = analyse({ mw: 37.6, type: "ROR", energyGWh: 218, dryGWh: 67, costCr: 752, ppaStatus: "signed", stage: "construction", progressPct: 90, rcodOriginal: "2022-04-07", genLicenceDate: "2012-09-06" });
+  assert.ok(a.knockouts.some((k) => /Required COD has passed/.test(k)));
+  assert.ok(a.derived.licenceYearsAtCOD < 21 && a.derived.licenceYearsAtCOD > 18, "licence life counted from today, not from the missed RCOD");
+});
