@@ -1,5 +1,5 @@
 import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES } from "./benchmarks.js";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore } from "./benchmarks.js";
 import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js";
 import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js";
 import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js";
@@ -124,14 +124,15 @@ function renderSources() {
   $("#source-list").innerHTML = project.docs.map((d) => {
     const nf = d.fields ? Object.keys(d.fields).length : 0, ne = (d.evidence || []).length;
     const status = d.status === "loading" ? `<span class="spinner"></span> ${esc(d.progress || "reading…")}` : d.status === "error" ? `<span style="color:var(--crit)">${esc(d.error)}</span>` : `${nf} figures · ${ne} signals${d.chars ? ` · ${f1(d.chars / 1000, 0)}k chars` : ""}`;
-    const links = (d.links || []).slice(0, 14).map((l) => `<button class="chip" data-fetch="${esc(l.href)}" data-tip="${esc(l.href)}">${l.pdf ? "PDF · " : ""}${esc(l.text)}</button>`).join("");
+    const links = (d.links || []).slice(0, d.kind === "ratings" ? 15 : 14).map((l) => `<button class="chip" data-fetch="${esc(l.href)}" data-tip="${esc(l.href)}">${l.pdf ? "PDF · " : ""}${esc(l.text)}</button>`).join("");
     const sources = (d.sources || []).slice(0, 10).map((s) => `<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>`).join("");
     const actions = [
       d.scanned ? `<button class="btn small" data-ocr="${d.id}" data-tip="Reads scanned pages with OCR in your browser; slow">Run OCR</button>` : "",
       aiEnabled && docText.has(d.id) && d.kind !== "ai" ? `<button class="btn small" data-ai="${d.id}">AI read</button>` : "",
       `<button class="btn small" data-remove="${d.id}" aria-label="Remove source">✕</button>`,
     ].join("");
-    return `<li><div class="src-head"><span class="src-name" title="${esc(d.url || d.name)}">${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</span><span style="display:flex;gap:4px">${actions}</span></div><div class="muted small">${status}</div>${links ? `<div class="muted small" style="margin-top:6px">Documents found on this page:</div><div class="chips">${links}</div>` : ""}${sources ? `<div class="chips">${sources}</div>` : ""}</li>`;
+    const groupTable = d.groupRows ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Company</th><th class="num">EPS</th><th class="num">Book value</th><th class="num">P/E</th><th class="num">Last dividend</th></tr></thead><tbody>${d.groupRows.map((r) => r.found ? `<tr><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.symbol)}</a> <span class="muted">${esc(r.name)}</span></td><td class="num" style="${r.eps < 0 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.eps, 2)}</td><td class="num" style="${r.bookValue < 100 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.bookValue, 1)}</td><td class="num">${f1(r.pe, 1)}</td><td class="num">${r.dividendPct !== null && r.dividendPct !== undefined ? f1(r.dividendPct, 1) + "% " + esc((r.dividendFY || "").replace("FY:", "")) : "—"}</td></tr>` : `<tr><td colspan="5" class="muted">${esc(r.query)}: not listed / not found</td></tr>`).join("")}</tbody></table></div>` : "";
+    return `<li><div class="src-head"><span class="src-name" title="${esc(d.url || d.name)}">${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</span><span style="display:flex;gap:4px">${actions}</span></div><div class="muted small">${status}</div>${links ? `<div class="muted small" style="margin-top:6px">${d.kind === "ratings" ? "Rating rationales (newest from each agency is read automatically; click others to add):" : "Documents found on this page:"}</div><div class="chips">${links}</div>` : ""}${sources ? `<div class="chips">${sources}</div>` : ""}${groupTable}</li>`;
   }).join("");
 }
 
@@ -230,6 +231,7 @@ async function fetchUrl(url, depth = 0) {
   } catch (e) { doc.status = "error"; doc.error = e.message; }
   afterSourcesChange();
   if (depth === 0 && doc.status === "ok" && doc.links?.length) await crawlSite(doc);
+  if (depth === 0) await autoLookups();
 }
 
 async function runOcr(docId) {
@@ -289,7 +291,70 @@ async function checkAi() {
     } catch (e) { $("#ai-status").textContent = "Backend not reachable — check the URL in Method & settings"; }
   }
   $("#btn-research").disabled = !aiEnabled;
+  $("#btn-ratings").disabled = !backendInfo.ok;
+  $("#btn-group").disabled = !backendInfo.ok;
   renderSources();
+}
+
+// ------------------------------------------------------------------ credit ratings & group companies
+async function lookupRatings() {
+  const d = effectiveData();
+  const names = [d.company, d.name].filter(Boolean);
+  if (!names.length) return toast("Enter the company or project name first.");
+  project.ratingsChecked = true;
+  const doc = { id: uid(), name: "Credit ratings: CARE · ICRA · Infomerics", kind: "ratings", status: "loading", progress: "searching rating agencies…" };
+  project.docs.push(doc); renderSources();
+  try {
+    const j = await apiGet({ action: "ratings", q: names.join("|") });
+    const items = j.items || [];
+    doc.links = items.map((r) => ({ href: r.url, text: `${r.agency} · ${r.date || "?"} · ${r.title}`, pdf: true }));
+    doc.status = "ok";
+    doc.progress = "";
+    doc.name = items.length ? `Credit ratings: ${items.length} rationale(s) found` : "Credit ratings: none found at CARE, ICRA or Infomerics";
+    afterSourcesChange();
+    // read the newest exact match from each agency
+    const best = {};
+    for (const r of items) if (r.match >= 1 && (!best[r.agency] || String(r.date) > String(best[r.agency].date))) best[r.agency] = r;
+    for (const r of Object.values(best)) await fetchUrl(r.url, 1);
+  } catch (e) { doc.status = "error"; doc.error = e.message; afterSourcesChange(); }
+}
+
+async function lookupGroup() {
+  const d = effectiveData();
+  const names = String(d.groupCompanies || "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+  if (!names.length) return toast("Add the group's other hydro companies (names or NEPSE symbols) in the Promoter section first.");
+  project.groupChecked = true;
+  const doc = { id: uid(), name: "Group companies (Merolagani)", kind: "group", status: "loading", progress: "looking up listed group companies…" };
+  project.docs.push(doc); renderSources();
+  try {
+    const j = await apiGet({ action: "group", q: names.join("|") });
+    const rows = (j.items || []);
+    const found = rows.filter((r) => r.found && (r.eps !== null || r.bookValue !== null));
+    const weak = found.filter((r) => (r.eps !== null && r.eps < 0) || (r.bookValue !== null && r.bookValue < 100));
+    doc.groupRows = rows;
+    doc.fields = {};
+    doc.evidence = [];
+    if (found.length) {
+      const health = weak.length === 0 ? "healthy" : weak.length >= found.length / 2 ? "loss" : "mixed";
+      const short = (r) => r.name.replace(/\s+(Hydro ?power|Hydro|Power|Development|Company|Limited|Ltd\.?|Pvt\.?|Private)\b.*$/i, "");
+      const note = weak.length ? `${weak.map(short).join(" and ")} hydro${weak.length > 1 ? "s" : ""} loss-making or below par book value` : `${found.map(short).join(", ")} profitable`;
+      const snip = found.map((r) => `${r.symbol}: EPS ${r.eps ?? "—"}${r.epsPeriod ? " (" + r.epsPeriod + ")" : ""}, book value ${r.bookValue ?? "—"}`).join("; ");
+      doc.fields.promoterHealth = { value: health, snippet: snip, source: "Merolagani", confidence: "high" };
+      doc.fields.promoterNote = { value: note, snippet: snip, source: "Merolagani", confidence: "high" };
+      for (const r of weak) doc.evidence.push({ rule: "group", kind: "flag", pillar: "promoter", severity: "medium", label: `Group company weak: ${r.name}`, snippet: `${r.symbol} EPS ${r.eps} (${r.epsPeriod || "latest"}), book value ${r.bookValue} per Rs 100 share`, source: "Merolagani", url: r.url });
+    }
+    doc.status = "ok"; doc.progress = "";
+    doc.name = `Group companies: ${found.length} of ${names.length} found listed`;
+  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  afterSourcesChange();
+}
+
+async function autoLookups() {
+  if (!backendInfo.ok) return;
+  const d = effectiveData();
+  if (!project.ratingsChecked && (d.company || d.name)) await lookupRatings();
+  const d2 = effectiveData();
+  if (!project.groupChecked && d2.groupCompanies) await lookupGroup();
 }
 
 async function research() {
@@ -584,6 +649,8 @@ function bind() {
   $("#url-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#btn-fetch").click(); });
   $("#btn-paste").addEventListener("click", () => { const t = $("#paste-input").value.trim(); if (!t) return; const doc = { id: uid(), name: `Pasted text ${project.docs.filter((d) => d.kind === "text").length + 1}`, kind: "text" }; project.docs.push(doc); addDocFromText(doc, t); $("#paste-input").value = ""; afterSourcesChange(); });
   $("#btn-research").addEventListener("click", research);
+  $("#btn-ratings").addEventListener("click", async () => { await lookupRatings(); if (!project.groupChecked && effectiveData().groupCompanies) await lookupGroup(); });
+  $("#btn-group").addEventListener("click", lookupGroup);
   $("#source-list").addEventListener("click", (e) => {
     const t = e.target.closest("button"); if (!t) return;
     if (t.dataset.remove) { project.docs = project.docs.filter((d) => d.id !== t.dataset.remove); docText.delete(t.dataset.remove); afterSourcesChange(); }

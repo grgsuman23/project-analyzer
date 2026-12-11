@@ -1,6 +1,6 @@
 // Investment Snapshot: a one-glance card of strengths and red flags, each with project-vs-peer bars.
 import { peerMetrics, quantile } from "./engine.js";
-import { HEAD_REFERENCE, DEFAULT_GEO } from "./benchmarks.js";
+import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v) => (v === "" || v === null || v === undefined || !isFinite(Number(v)) ? null : Number(v));
@@ -90,8 +90,8 @@ export function snapshotTiles({ a, d, pool, short }) {
   // offtake & finance
   if (d.ppaStatus === "signed" && d.ppaType === "take_or_pay") good.push({ kind: "good", icon: "shield", headline: "Take\u2011or\u2011pay PPA", lines: ["NEA pays for contracted energy"], rows: [], pri: 50 });
   if (fin && fin.minDSCR !== null) {
-    if (fin.minDSCR >= 1.4) good.push({ kind: "good", icon: "shield", headline: `${f(fin.minDSCR, 2)}x DSCR`, lines: ["Debt service well covered (modelled)"], rows: [{ label: me, value: fin.minDSCR, display: f(fin.minDSCR, 2) + "x", max: 3 }, { label: "Bank floor", value: 1.2, display: "1.2x", max: 3 }], pri: 45 });
-    else if (fin.minDSCR < 1.15) bad.push({ kind: "bad", icon: "shield", headline: `${f(fin.minDSCR, 2)}x DSCR`, lines: ["Thin debt-service cover (modelled)"], rows: [{ label: me, value: fin.minDSCR, display: f(fin.minDSCR, 2) + "x", max: 3 }, { label: "Bank floor", value: 1.2, display: "1.2x", max: 3 }], pri: 75 });
+    if (fin.minDSCR >= 1.4) good.push({ kind: "good", icon: "shield", headline: `${f(fin.minDSCR, 2)}x DSCR`, lines: ["Debt service well covered (modelled)"], rows: [{ label: me, value: fin.minDSCR, display: f(fin.minDSCR, 2) + "x", max: 3 }, { label: "Floor", value: 1.2, display: "1.2x", max: 3 }], pri: 45 });
+    else if (fin.minDSCR < 1.15) bad.push({ kind: "bad", icon: "shield", headline: `${f(fin.minDSCR, 2)}x DSCR`, lines: ["Thin debt-service cover (modelled)"], rows: [{ label: me, value: fin.minDSCR, display: f(fin.minDSCR, 2) + "x", max: 3 }, { label: "Floor", value: 1.2, display: "1.2x", max: 3 }], pri: 75 });
   }
   if (fin && fin.equityIRR !== null && fin.equityIRR < 11) bad.push({ kind: "bad", icon: "coin", headline: `${f(fin.equityIRR)}% equity IRR`, lines: ["Weak return for the risk (modelled)"], rows: [{ label: me, value: fin.equityIRR, display: f(fin.equityIRR) + "%", max: 25 }, { label: "Hurdle", value: s.investableCutoff ? 13 : 13, display: "13%", max: 25 }], pri: 72 });
   if (num(d.promoterMW) >= 50 && d.promoterHealth !== "loss") good.push({ kind: "good", icon: "users", headline: `${f(num(d.promoterMW), 0)} MW operating`, lines: [`${d.promoterGroup || "Promoter group"} has delivered before`], rows: [], pri: 55 });
@@ -112,11 +112,16 @@ export function snapshotTiles({ a, d, pool, short }) {
     bad.push({ kind: "bad", icon: "link", headline: "Evacuation", lines, rows: num(d.txProgressPct) !== null ? [{ label: "Line", value: num(d.txProgressPct), display: f(num(d.txProgressPct), 0) + "%", max: 100 }] : [], pri: 88 });
   }
   // schedule
-  if (dv.monthsLate) bad.push({ kind: "bad", icon: "clock", headline: "RCOD expired", lines: ["Penalty; tariff escalation at risk for the delay"], rows: [{ label: "Late", value: dv.monthsLate, display: `${f(dv.monthsLate, 0)} mo`, max: Math.max(24, dv.monthsLate) }], pri: 90 });
+  if (dv.monthsLate) bad.push({ kind: "bad", icon: "clock", headline: "RCOD expired", lines: [dv.monthsLate > 18 ? "Penalty; delay beyond 18 months erodes escalation" : dv.monthsLate > 6 ? "Penalty; escalations cut from 8 to 7" : "Late-COD penalty to NEA"], rows: [{ label: "Late", value: dv.monthsLate, display: `${f(dv.monthsLate, 0)} mo`, max: Math.max(24, dv.monthsLate) }], pri: 90 });
   else if (dv.monthsToRCOD !== null && dv.monthsToRCOD >= 0 && d.stage !== "operating" && num(d.progressPct) !== null && (100 - num(d.progressPct)) * 0.45 > dv.monthsToRCOD)
     bad.push({ kind: "bad", icon: "clock", headline: "Tight RCOD", lines: [`${f(dv.monthsToRCOD, 0)} months left at ${f(num(d.progressPct), 0)}% complete`], rows: [{ label: "Done", value: num(d.progressPct), display: f(num(d.progressPct), 0) + "%", max: 100 }], pri: 86 });
   // promoter
   if (d.promoterHealth === "loss" || d.promoterDelays === "many") bad.push({ kind: "bad", icon: "users", headline: "Weak promoter track record", lines: [d.promoterNote || (d.promoterHealth === "loss" ? "Group's other hydros loss-making" : "Past projects repeatedly delayed")], rows: [], pri: 80 });
+  if (d.promoterHealth === "healthy" && d.groupCompanies) good.push({ kind: "good", icon: "users", headline: "Profitable group hydros", lines: [d.promoterNote || "Group's listed hydros are profitable"], rows: [], pri: 52 });
+  // credit rating
+  const rs = ratingScore(d.rating);
+  if (rs !== null && rs <= 50) bad.push({ kind: "bad", icon: "shield", headline: String(d.rating).replace(/\s*\[.*$/, ""), lines: [rs <= 30 ? "High default risk per rating agency" : "Moderate default risk per rating agency"], rows: [], pri: 62 });
+  else if (rs !== null && rs >= 68) good.push({ kind: "good", icon: "shield", headline: String(d.rating).replace(/\s*\[.*$/, ""), lines: ["Investment-grade credit rating"], rows: [], pri: 60 });
   // location
   if (d.district && (a.settings.geo?.highHazard || DEFAULT_GEO.highHazard).includes(d.district)) bad.push({ kind: "bad", icon: "wave", headline: "Flood-prone district", lines: [`${d.district}: recent flood / GLOF damage to hydropower`], rows: [], pri: 58 });
   // PPA risk
@@ -133,13 +138,18 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   const short = (d.company || d.name || "Project").replace(/\b([A-Z])\.(?=[A-Z])/g, "$1").replace(/\b(Private|Pvt\.?|Limited|Ltd\.?|Company|Co\.)(?=\s|$)/gi, "").replace(/[.\s]+$/, "").replace(/\s+/g, " ").trim();
   const meLabel = short.split(" ")[0].length >= 3 ? short.split(" ")[0] : short;
   const { good, bad, peers } = snapshotTiles({ a, d, pool, short: meLabel });
-  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null].filter(Boolean);
+  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null, d.rating ? String(d.rating).replace(/\s*\[.*$/, "") : null].filter(Boolean);
   // group web pages by site; keep PDF / file names; label AI research
   const ok = (docs || []).filter((x) => x.status === "ok");
   const sites = {};
   const files = [];
   for (const x of ok) {
     if (x.kind === "ai") { files.push("web research"); continue; }
+    if (x.kind === "ratings") continue;
+    if (x.kind === "group") { files.push("Merolagani (group financials)"); continue; }
+    if (x.url && /careratingsnepal/.test(x.url)) { files.push("CARE Ratings Nepal"); continue; }
+    if (x.url && /icranepal/.test(x.url)) { files.push("ICRA Nepal"); continue; }
+    if (x.url && /infomericsnepal/.test(x.url)) { files.push("Infomerics Nepal"); continue; }
     if (x.url && x.kind !== "pdf") { const h = new URL(x.url).hostname.replace(/^www\./, ""); sites[h] = (sites[h] || 0) + 1; }
     else { const n = x.name.replace(/\.pdf$/i, "").replace(/[-_]+/g, " "); files.push(n.length > 48 ? n.slice(0, 47) + "…" : n); }
   }

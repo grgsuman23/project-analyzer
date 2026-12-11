@@ -7,9 +7,17 @@ const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7,
 
 export function normalise(text) {
   return String(text || "")
-    .replace(/ /g, " ")
-    .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
-    .replace(/[–—]/g, "-")
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d))
+    .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&nbsp;/g, " ")
+    .replace(/\u00a0/g, " ")
+    .replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u2013\u2014]/g, "-")
+    // PDF text often splits tokens: "CARE - NP", "July 1 5 , 202 5"
+    .replace(/CARE\s*-\s*NP/g, "CARE-NP").replace(/ICRANP\s*-\s*IR/g, "ICRANP-IR")
+    .replace(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d)\s(\d)\b/g, "$1 $2$3")
+    .replace(/\b(20\d)\s(\d)\b/g, "$1$2")
+    .replace(/(\d)\s+,\s+(20\d\d)/g, "$1, $2")
     .replace(/[ \t]+/g, " ")
     .replace(/\r/g, "");
 }
@@ -265,6 +273,8 @@ export function extractFields(rawText, source = "document") {
   if (h) { const dt = parseDate(h.match[1]); if (dt) { set("ppaDate", dt.iso, h.snippet); set("ppaStatus", "signed", h.snippet, "high"); } }
   h = after(text, /generation\s+licen[cs]e\s*(?:date|issued)?\s*:?/i, DATE_RX, 25);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("genLicenceDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
+  mm = text.match(new RegExp(String.raw`R\.?COD\s+of\s+the\s+project\s+(?:is|was)\s+` + DATE_RX.source + String.raw`[^.]{0,20}\.[^.]{0,120}?(?:applied|sought|requested|pending|extension)`, "i"));
+  if (mm) { const dt = parseDate(mm[1]); if (dt) { set("rcodOriginal", dt.iso, snippetAt(text, mm.index, 160), "high"); if (out.rcod && out.rcod.value === dt.iso) delete out.rcod; } }
   h = after(text, /original\s+R\.?COD|initial\s+R\.?COD|R\.?COD\s+(?:as\s+per|in)\s+(?:the\s+)?PPA/i, DATE_RX, 40);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("rcodOriginal", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
   // lenders: "Sanima (Lead)" or "Lead: Sanima Bank"
@@ -280,6 +290,22 @@ export function extractFields(rawText, source = "document") {
     const mws = [...clause.matchAll(/([\d.,]+)\s*MW/gi)].map((x) => parseFloat(x[1].replace(/,/g, ""))).filter((v) => v > 0 && v < 2000 && v !== own);
     if (mws.length >= 1 && mws.length <= 30 && (mws.length >= 2 || /plants?|projects?/i.test(clause))) { set("promoterProjects", mws.length, snippetAt(text, mm.index, 160), "low"); set("promoterMW", Math.round(mws.reduce((a, b) => a + b, 0) * 10) / 10, snippetAt(text, mm.index, 160), "low"); }
   }
+  mm = text.match(/(?:projects?|plants?)\s+(?:under|of|owned by|operated by)\s+((?:[^.]|\.(?=\d)){0,400}?\(\s*[\d.]+\s*MW\s*\)(?:[^.]|\.(?=\d)){0,200}?)(?:\.(?:\s|$)|$)/i);
+  if (mm) {
+    const ents = [...mm[1].matchAll(/([A-Z][A-Za-z.&\-\s]{2,70}?(?:Limited|Ltd\.?|Company|Hydropower|Power))\s*\(\s*([\d.]+)\s*MW\s*\)/g)].map((x) => ({ n: x[1].replace(/\s+/g, " ").replace(/^(?:and|under|of)\s+/i, "").trim(), mw: parseFloat(x[2]) }));
+    if (ents.length) {
+      const snip = snippetAt(text, mm.index, 200);
+      set("groupCompanies", ents.map((e) => e.n).join(", "), snip, "medium");
+      if (!out.promoterMW || out.promoterMW.confidence === "low") { delete out.promoterMW; delete out.promoterProjects; }
+      set("promoterMW", Math.round(ents.reduce((a, e) => a + e.mw, 0) * 100) / 100, snip, "medium");
+      set("promoterProjects", ents.length, snip, "medium");
+    }
+  }
+  if (!out.groupCompanies) {
+    mm = text.match(/(?:the\s+)?(?:completed|operating|operational|commissioned)\s+((?:[^.]|\.(?=\d)){0,260}?)\.(?:\s|$)/i);
+    if (mm) { const names = [...mm[1].split(/\s+and\s+the\s+[\d.,]+\s*MW/i)[0].matchAll(/([A-Z][A-Za-z\- ]{2,40}?)\s*\(\s*[\d.]+\s*MW\s*\)/g)].map((x) => x[1].replace(/^(?:and|the)\s+/i, "").trim()); if (names.length) set("groupCompanies", names.join(", "), snippetAt(text, mm.index, 160), "low"); }
+  }
+  if (/experienced\s+promoters?/i.test(text) && !out.promoterDelays) set("promoterDelays", "none", (text.match(/[^.]{0,80}experienced\s+promoters?[^.]{0,80}/i) || [""])[0], "low");
   mm = text.match(/(?:into|entered|in)\s+hydropower\s+(?:sector\s+)?(?:in|since)\s+((?:19|20)\d{2})/i) || text.match(/hydropower\s+since\s+((?:19|20)\d{2})/i);
   if (mm) set("promoterYears", new Date().getFullYear() - +mm[1], snippetAt(text, mm.index), "low");
 

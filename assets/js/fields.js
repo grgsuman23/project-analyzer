@@ -74,6 +74,7 @@ export const FIELDS = [
   { id: "promoterYears", section: "promoter", label: "Years in hydropower", unit: "years", type: "num" },
   { id: "promoterDelays", section: "promoter", label: "Past projects delayed beyond RCOD", type: "select", options: [["", "Unknown"], ["none", "None / on time"], ["some", "Some"], ["many", "Repeatedly"]] },
   { id: "promoterHealth", section: "promoter", label: "Group's other projects — financial health", type: "select", options: [["", "Unknown"], ["healthy", "Profitable / healthy"], ["mixed", "Mixed"], ["loss", "Loss-making"]] },
+  { id: "groupCompanies", section: "promoter", label: "Group's other hydro companies (names or NEPSE symbols)", type: "text", help: "e.g. Himal Dolakha, Joshi Hydropower, MKHL" },
   { id: "promoterNote", section: "promoter", label: "Promoter note (shown on snapshot)", type: "text", help: "e.g. Joshi and Himal Dolakha hydros loss-making" },
   { id: "rating", section: "promoter", label: "Credit rating / IPO grade", type: "text", help: "e.g. [ICRANP-IR] BB+, CARE-NP BBB-, IPO Grade 3" },
   { id: "ratingWatchNeg", section: "promoter", label: "Rating on watch negative", type: "select", options: YNU },

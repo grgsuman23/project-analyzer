@@ -6,6 +6,8 @@
  *   GET  ?action=fetch&url=...        -> web page as text + document links, or PDF as base64
  *   POST {action:"ai", mode:"extract"|"research", ...}   -> Gemini extraction / grounded web research
  *   POST {action:"library", op:"list"|"save"|"delete", key, record|id} -> shared team library (JSON files in your Drive)
+ *   GET  ?action=ratings&q=name1|name2 -> rating rationales from CARE Ratings Nepal, ICRA Nepal, Infomerics Nepal
+ *   GET  ?action=group&q=name1|name2|SYMBOL -> listed group companies with EPS, book value, P/E, dividend (Merolagani)
  *
  * Setup (once):
  *   1. script.google.com > New project > paste this file (and appsscript.json via Project Settings > Show manifest).
@@ -28,6 +30,8 @@ function doGet(e) {
   const p = (e && e.parameter) || {};
   try {
     if (p.action === 'fetch') return out_(fetchUrl_(p.url));
+    if (p.action === 'ratings') return out_(ratings_(String(p.q || '').split('|')));
+    if (p.action === 'group') return out_(group_(String(p.q || '').split('|')));
     return out_({ ok: true, ai: !!prop_('GEMINI_API_KEY'), model: prop_('GEMINI_MODEL') || 'gemini-3.5-flash-lite', team: !!prop_('TEAM_KEY') });
   } catch (err) { return out_({ error: String(err.message || err) }); }
 }
@@ -108,6 +112,96 @@ function extractLinks_(html, base) {
     }
   }
   return out.sort(function (a, b) { return Number(b.pdf) - Number(a.pdf); });
+}
+
+// ------------------------------------------------------------------ credit ratings (CARE / ICRA / Infomerics)
+const GENERIC_ = /^(hydro|hydropower|hydroelectric|power|energy|limited|ltd|pvt|private|company|co|khola|nadi|project|jalvidyut|jal|vidyut|urja|nepal|the|and|of|upper|lower|small|mini|bikas|development|group|plant|scheme|hpp|hep)$/i;
+function tokens_(name) { return String(name || '').replace(/\./g, '').toLowerCase().split(/[^a-z0-9]+/).filter(function (t) { return t.length > 1 && !GENERIC_.test(t); }); }
+function getJson_(url) {
+  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SamvardhanHydroAnalyzer/1.0)', 'Accept': 'application/json' } });
+  if (res.getResponseCode() >= 400) return null;
+  try { return JSON.parse(res.getContentText()); } catch (e) { return null; }
+}
+function wpMedia_(host, agency, q) {
+  const arr = getJson_('https://' + host + '/wp-json/wp/v2/media?per_page=20&_fields=date,title,source_url,mime_type&search=' + encodeURIComponent(q)) || [];
+  return arr.filter(function (m) { return /pdf/i.test(m.mime_type || m.source_url || '') && !/\/2023\/08\//.test(m.source_url); })
+    .map(function (m) { return { agency: agency, title: decode_((m.title && m.title.rendered) || ''), date: String(m.date || '').slice(0, 10), url: m.source_url }; });
+}
+function ratings_(names) {
+  const toks = {};
+  names.forEach(function (n) { tokens_(n).forEach(function (t) { toks[t] = 1; }); });
+  const keys = Object.keys(toks);
+  if (!keys.length) return { error: 'Give a company or project name.' };
+  const queries = [keys.slice(0, 2).join(' ')].concat(keys.slice(0, 3));
+  const seen = {}, out = [];
+  const add = function (r) { if (r.url && !seen[r.url]) { seen[r.url] = 1; out.push(r); } };
+  queries.forEach(function (q) {
+    const care = getJson_('https://www.careratingsnepal.com/api/content/company/listing?limit=8&page=1&search=' + encodeURIComponent(q));
+    ((care && care.items) || []).forEach(function (it) {
+      const u = String(it.latestPrPdfUrl || '');
+      add({ agency: 'CARE Ratings Nepal', company: it.companyName, title: it.latestPr || it.companyName, date: String(it.latestPrDate || it.publishedAt || '').slice(0, 10), url: u ? (/^https?:/.test(u) ? u : 'https://' + u.replace(/^\/+/, '')) : '' });
+    });
+    wpMedia_('www.icranepal.com', 'ICRA Nepal', q).forEach(add);
+    wpMedia_('infomericsnepal.com', 'Infomerics Nepal', q).forEach(add);
+  });
+  // score by how many of the distinctive name tokens appear in the title/company
+  out.forEach(function (r) {
+    const hay = (String(r.company || '') + ' ' + r.title).toLowerCase().replace(/\./g, '');
+    r.match = keys.filter(function (t) { return hay.indexOf(t) >= 0; }).length / keys.length;
+  });
+  const good = out.filter(function (r) { return r.match > 0; });
+  good.sort(function (a, b) { return b.match - a.match || String(b.date).localeCompare(String(a.date)); });
+  return { query: keys, items: good.slice(0, 15) };
+}
+
+// ------------------------------------------------------------------ listed group companies (Merolagani)
+function companyList_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('mero_list');
+  if (hit) return JSON.parse(hit);
+  const arr = getJson_('https://merolagani.com/handlers/AutoSuggestHandler.ashx?type=Company') || [];
+  const list = arr.map(function (x) { const m = String(x.l || '').match(/^(\S+)\s+\((.*)\)\s*$/); return m ? [m[1], m[2]] : null; }).filter(Boolean);
+  try { cache.put('mero_list', JSON.stringify(list), 21600); } catch (e) { /* too large to cache: fine */ }
+  return list;
+}
+function num_(t, re) { const m = t.match(re); return m ? parseFloat(m[1].replace(/,/g, '')) : null; }
+function companyDetail_(sym) {
+  const res = UrlFetchApp.fetch('https://merolagani.com/CompanyDetail.aspx?symbol=' + encodeURIComponent(sym), { muteHttpExceptions: true, followRedirects: true, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; SamvardhanHydroAnalyzer/1.0)' } });
+  if (res.getResponseCode() >= 400) return null;
+  const t = htmlToText_(res.getContentText()).replace(/\s+/g, ' ');
+  const fy = (t.match(/EPS\s+-?[\d,.]+\s*\((FY:[^)]*)\)/i) || [, ''])[1];
+  return {
+    sector: (t.match(/Sector\s+([A-Za-z &]+?)\s+Shares Outstanding/i) || [, ''])[1],
+    eps: num_(t, /EPS\s+(-?[\d,.]+)/i), epsPeriod: fy,
+    pe: num_(t, /P\/E Ratio\s+(-?[\d,.]+)/i), bookValue: num_(t, /Book Value\s+(-?[\d,.]+)/i), pbv: num_(t, /PBV\s+(-?[\d,.]+)/i),
+    dividendPct: num_(t, /% Dividend\s+(-?[\d,.]+)/i), dividendFY: (t.match(/% Dividend\s+-?[\d,.]+\s*\((FY:[^)]*)\)/i) || [, ''])[1],
+    marketCap: num_(t, /Market Capitalization\s+([\d,.]+)/i), ltp: num_(t, /Market Price\s+([\d,.]+)/i),
+  };
+}
+function group_(names) {
+  const list = companyList_();
+  const out = [];
+  names.map(function (n) { return String(n).trim(); }).filter(String).slice(0, 12).forEach(function (n) {
+    let hit = null;
+    if (/^[A-Z0-9]{2,10}$/.test(n)) hit = list.find(function (c) { return c[0] === n; });
+    if (!hit) {
+      const tk = tokens_(n);
+      const raw = n.toLowerCase().replace(/\./g, '');
+      let best = null, bestScore = 0;
+      list.forEach(function (c) {
+        const nm = c[1].toLowerCase().replace(/\./g, '');
+        if (!/hydro|power|energy|urja|jalvidyut|vidyut/.test(nm)) return;
+        const sc = tk.length ? tk.filter(function (t) { return new RegExp('\\b' + t + '\\b').test(nm); }).length / tk.length : 0;
+        const bonus = nm.indexOf(raw.replace(/\s+(hydropower|hydro|project|plant|limited|ltd).*$/, '')) === 0 ? 0.2 : 0;
+        if (sc + bonus > bestScore) { bestScore = sc + bonus; best = c; }
+      });
+      if (best && bestScore >= 1) hit = best;
+    }
+    if (!hit) { out.push({ query: n, found: false }); return; }
+    const d = companyDetail_(hit[0]) || {};
+    out.push(Object.assign({ query: n, found: true, symbol: hit[0], name: hit[1], url: 'https://merolagani.com/CompanyDetail.aspx?symbol=' + hit[0] }, d));
+  });
+  return { items: out };
 }
 
 // ------------------------------------------------------------------ AI (Gemini)

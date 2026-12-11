@@ -138,3 +138,15 @@ test("dotted company names and MW-prefixed titles", () => {
   assert.equal(f.name.value, "Isuwa Khola Hydropower Project");
   assert.equal(f.stage.value, "construction");
 });
+
+test("CARE rationale PDF text (spaced tokens, pending RCOD extension, group companies)", () => {
+  const care = `Issuer Rating   NA   CARE - NP   BB (Is) [Double B (Issuer Rating)] Assigned. The ratings derive strength from the experienced promoters and management team. RCOD of the project is July 1 5 , 202 5 . The company has applied for extension of the RCOD, which is pending approval from the NEA. The group has operational hydropower projects under Peoples Power Limited (4.96 MW), Himal Dolakha Hydropower
+Company Limited ( 12.455 MW ) and Joshi Hydropower Development Company Limited (3 MW) and under-constructed hydropower projects.`;
+  const f = extractFields(care, "care");
+  assert.match(f.rating.value, /CARE-NP BB/);
+  assert.equal(f.rcodOriginal.value, "2025-07-15");
+  assert.equal(f.rcod, undefined);
+  assert.equal(f.groupCompanies.value, "Peoples Power Limited, Himal Dolakha Hydropower Company Limited, Joshi Hydropower Development Company Limited");
+  assert.equal(f.promoterMW.value, 20.42);
+  assert.equal(f.promoterProjects.value, 3);
+});
