@@ -313,7 +313,15 @@ async function lookupRatings() {
   try {
     const j = await apiGet({ action: "ratings", q: names.join("|") });
     if (project !== proj) return;
-    const items = (j.items || []).filter((r) => r.match >= 0.5); // drop loose name matches
+    // Score against the company name when we have one (a project name like "Upper Kabeli" also matches other
+    // Kabeli companies); fall back to the project name. Upper/Lower/Middle stay as distinguishing words here.
+    const GEN = /^(hydro|hydropower|hydroelectric|power|energy|limited|ltd|pvt|private|company|co|khola|nadi|project|jalvidyut|jal|vidyut|urja|nepal|the|and|of|small|mini|bikas|development|group|plant|scheme|hpp|hep|rating|ratings)$/i;
+    const toks = (n) => String(n || "").replace(/\./g, "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 1 && !GEN.test(t));
+    const basis = toks(d.company).length ? toks(d.company) : toks(d.name);
+    const items = (j.items || []).map((r) => {
+      const hay = " " + (String(r.company || "") + " " + r.title).toLowerCase().replace(/\./g, "").replace(/[^a-z0-9]+/g, " ") + " ";
+      return { ...r, match: basis.length ? basis.filter((t) => hay.includes(" " + t + " ")).length / basis.length : 0 };
+    }).filter((r) => r.match >= 1).sort((a, b) => String(b.date).localeCompare(String(a.date)));
     doc.links = items.map((r) => ({ href: r.url, text: `${r.agency} · ${r.date || "?"} · ${r.title}`, pdf: true }));
     doc.status = "ok";
     doc.progress = "";
