@@ -100,6 +100,15 @@ export function snapshotTiles({ a, d, pool, short }) {
   if (fin && fin.equityIRR !== null && fin.equityIRR < 11) bad.push({ kind: "bad", icon: "coin", headline: `${f(fin.equityIRR)}% equity IRR`, lines: ["Weak return for the risk (modelled)"], rows: [{ label: me, value: fin.equityIRR, display: f(fin.equityIRR) + "%", max: 25 }, { label: "Hurdle", value: s.investableCutoff ? 13 : 13, display: "13%", max: 25 }], pri: 72 });
   if (num(d.promoterMW) >= 50 && d.promoterHealth !== "loss") good.push({ kind: "good", icon: "users", headline: `${f(num(d.promoterMW), 0)} MW operating`, lines: [`${d.promoterGroup || "Promoter group"} has delivered before`], rows: [], pri: 55 });
 
+  // technical / delivery strengths
+  if (d.headraceType === "tunnel") good.push({ kind: "good", icon: "shield", headline: num(d.headraceKm) ? `${f(num(d.headraceKm))} km tunnel` : "Tunnel headrace", lines: ["Underground waterway", "Protected from floods, landslides, rockfall"], rows: [], pri: 64 });
+  if (num(d.penstockKm) !== null && num(d.penstockKm) > 0 && num(d.penstockKm) <= 0.8) good.push({ kind: "good", icon: "check", headline: `${f(num(d.penstockKm), 2)} km penstock`, lines: ["Short exposed steel line"], rows: [{ label: me, value: num(d.penstockKm), display: f(num(d.penstockKm), 2) }, ...peerRow(P.penstockKm, 2)], pri: 54 });
+  if (d.stage === "construction" && num(d.progressPct) >= 60) good.push({ kind: "good", icon: "gauge", headline: `${f(num(d.progressPct), 0)}% built`, lines: ["Most construction risk behind it"], rows: [{ label: "Done", value: num(d.progressPct), display: f(num(d.progressPct), 0) + "%", max: 100 }], pri: 72 });
+  if (d.fcStatus === "yes" && d.stage !== "operating") good.push({ kind: "good", icon: "coin", headline: "Financial closure done", lines: [d.leadBank ? `Lead bank: ${d.leadBank}` : "Debt funding tied up"], rows: [], pri: 48 });
+  if (d.ppaStatus === "signed" && d.ppaType !== "take_or_pay" && d.ppaType !== "take_and_pay") good.push({ kind: "good", icon: "shield", headline: "PPA signed", lines: ["Full capacity sold to NEA"], rows: [], pri: 44 });
+  if (d.stage !== "operating" && num(d.txProgressPct) !== null && num(d.progressPct) !== null && num(d.txProgressPct) >= num(d.progressPct) - 10 && !["planned", "under_construction"].includes(d.substationStatus))
+    good.push({ kind: "good", icon: "link", headline: "Evacuation on track", lines: [`Own line ${f(num(d.txProgressPct), 0)}% vs plant ${f(num(d.progressPct), 0)}%${d.substation ? `; to ${d.substation}` : ""}`], rows: [{ label: "Line", value: num(d.txProgressPct), display: f(num(d.txProgressPct), 0) + "%", max: 100 }], pri: 52 });
+
   // technical risks
   if (["pipe", "canal", "mixed"].includes(d.headraceType) && num(d.headraceKm) >= 2) {
     bad.push({ kind: "bad", icon: "alert", headline: `${f(num(d.headraceKm))} km ${d.headraceType === "canal" ? "canal" : "pipe"}`, lines: ["No tunnel: surface alignment", "Flood, landslide, rockfall"], rows: [{ label: me, value: num(d.headraceKm) }, ...peerRow(P.headraceKm)], pri: 84 });
@@ -139,6 +148,16 @@ export function snapshotTiles({ a, d, pool, short }) {
   if (d.ppaType === "take_and_pay") bad.push({ kind: "bad", icon: "shield", headline: "Take\u2011and\u2011pay PPA", lines: ["NEA not obliged to buy"], rows: [], pri: 95 });
 
   good.sort((x, y) => y.pri - x.pri); bad.sort((x, y) => y.pri - x.pri);
+  // fill with the analysis' own strong scores so a project is never shown with an empty strengths panel
+  const COVERED = new Set(["plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
+  const PICON = { financial: "coin", technical: "bolt", offtake: "shield", promoter: "users", location: "wave", size: "chart", investment: "trend" };
+  if (good.length < 6) {
+    for (const m of [...(a.metrics || [])].filter((m) => m.score >= 75 && !COVERED.has(m.id)).sort((x, y) => y.score * y.weight - x.score * x.weight)) {
+      if (good.length >= 6) break;
+      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10 });
+    }
+  }
+
   return { good: arrange(good.slice(0, 6)), bad: bad.slice(0, 6), peers: P };
 }
 
