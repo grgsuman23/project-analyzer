@@ -79,6 +79,28 @@ function after(text, labelRx, valueRx, win = 160) {
   return null;
 }
 
+
+// Salient-features tables come through as "Label\n :\n Value" rows under numbered headings
+// ("10. Headrace Pipe" … "Length : 2024 m"). Flatten them into "Headrace Pipe Length: 2024 m" lines.
+export function salientLines(text) {
+  const joined = String(text || "").replace(/[ \t]*\n[ \t]*:[ \t]*(?:\n[ \t]*)?/g, ": ").replace(/[ \t]+:[ \t]*\n[ \t]*/g, ": ");
+  const out = [];
+  let section = "";
+  for (const raw of joined.split("\n")) {
+    const line = raw.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    const head = line.match(/^(?:\d{1,2}\s*[.)]\s*)?([A-Za-z][A-Za-z /&()'-]{2,45})$/);
+    const row = line.match(/^([A-Za-z][^:]{0,60}?)\s*:\s*(.+)$/);
+    if (row && row[2].length < 120) {
+      const label = row[1].trim();
+      const lab = section && !new RegExp("\\b" + section.split(" ")[0].replace(/[^A-Za-z]/g, "") + "\\b", "i").test(label) ? `${section} ${label}` : label;
+      out.push(`${lab}: ${row[2].trim()}`);
+    } else if (head && line.split(" ").length <= 6) section = head[1].replace(/\s*\(.*\)\s*$/, "").trim();
+    else section = "";
+  }
+  return out;
+}
+
 export function extractFields(rawText, source = "document") {
   const text = normalise(rawText);
   const out = {};
@@ -87,6 +109,40 @@ export function extractFields(rawText, source = "document") {
     if (out[id]) return;
     out[id] = { value, snippet, source, confidence: conf };
   };
+
+  // ---- salient-features table (highest priority: explicit label → value)
+  {
+    const sal = salientLines(rawText);
+    const line = (re) => { for (const l of sal) { const m = l.match(re); if (m) return { m, l }; } return null; };
+    const km = (n, u) => parseFloat(String(n).replace(/,/g, "")) / (/^m$/i.test(u) ? 1000 : 1);
+    let r = line(/^head\s*race\s+(pipe(?:\s*line)?|tunnel|canal|conduit)\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
+    if (r) { set("headraceKm", Math.round(km(r.m[2], r.m[3]) * 100) / 100, r.l, "high"); set("headraceType", /tunnel/i.test(r.m[1]) ? "tunnel" : /canal/i.test(r.m[1]) ? "canal" : "pipe", r.l, "high"); }
+    r = line(/^penstock(?:\s+pipe)?\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
+    if (r) { const v = km(r.m[1], r.m[2]); if (v > 0.02 && v < 10) set("penstockKm", Math.round(v * 100) / 100, r.l, "high"); }
+    r = line(/^transmission\s+line\b[^:]*?\blength\s*:\s*([\d,]+(?:\.\d+)?)\s*(km|m)\b/i);
+    if (r) set("txLineKm", km(r.m[1], r.m[2]), r.l, "high");
+    r = line(/(?:evacuation|connecting|interconnection|grid)\s+sub[- ]?station\s*:\s*([A-Z][A-Za-z]+(?:\s[A-Z][a-z]+)?)/i);
+    if (r) set("substation", r.m[1].replace(/\s+sub[- ]?station$/i, ""), r.l, "high");
+    r = line(/\bgross\s+head\s*:\s*([\d,]+(?:\.\d+)?)\s*m\b/i);
+    if (r) set("grossHead", parseFloat(r.m[1].replace(/,/g, "")), r.l, "high");
+    r = line(/\bnet\s+head\s*:\s*([\d,]+(?:\.\d+)?)\s*m\b/i);
+    if (r) set("netHead", parseFloat(r.m[1].replace(/,/g, "")), r.l, "high");
+    r = line(/\bdesign\s+discharge\s*:\s*([\d,]+(?:\.\d+)?)\s*m\s*3/i);
+    if (r) set("designDischarge", parseFloat(r.m[1]), r.l, "high");
+    r = line(/\binstalled\s+capacity\s*:\s*([\d,]+(?:\.\d+)?)\s*(MW|kW)\b/i);
+    if (r) set("mw", parseFloat(r.m[1].replace(/,/g, "")) / (/kw/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
+    r = line(/\bdry\s+(?:season\s+)?energy\s*:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
+    if (r) set("dryGWh", parseFloat(r.m[1].replace(/,/g, "")) / (/mwh/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
+    r = line(/\b(?:total|annual|net|contract)\s+(?:annual\s+)?energy\s*:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
+    if (r) set("energyGWh", parseFloat(r.m[1].replace(/,/g, "")) / (/mwh/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
+    r = line(/\bproject\s+cost\s+(?:with|including|incl\.?)\s+IDC\s*:\s*(?:rs\.?|npr|nrs\.?)\s*([\d,]+(?:\.\d+)?)\s*(arba|billion|crores?|cr\.?|million|lakhs?)?/i)
+      || line(/\b(?:total\s+)?project\s+cost\b[^:]*:\s*(?:rs\.?|npr|nrs\.?)\s*([\d,]+(?:\.\d+)?)\s*(arba|billion|crores?|cr\.?|million|lakhs?)?/i);
+    if (r) { const c = moneyToCrore(r.m[1], r.m[2]); if (c) set("costCr", Math.round(c * 100) / 100, r.l, "high"); }
+    r = line(/\b(?:type\s+of\s+(?:scheme|project)|scheme\s+type|project\s+type)\s*:\s*(.+)$/i);
+    if (r) { const t = r.m[1]; if (/peaking|PROR|pondage|semi/i.test(t)) set("type", "PROR", r.l, "high"); else if (/storage|reservoir/i.test(t)) set("type", "Storage", r.l, "high"); else if (/run|RoR/i.test(t)) set("type", "ROR", r.l, "high"); }
+    r = line(/\b(?:name\s+of\s+(?:the\s+)?river|river)\s*:\s*([A-Z][A-Za-z]+(?:\s[A-Z][a-z]+)?)/i);
+    if (r) set("river", r.m[1].trim(), r.l, "high");
+  }
 
   // capacity
   let h = after(text, /(installed|plant|generating)\s+capacity|project(?:'s)?\s+capacity/i, /([\d,]+(?:\.\d+)?)[\s-]*(MW|megawatts?)\b/i, 50);
@@ -137,7 +193,8 @@ export function extractFields(rawText, source = "document") {
   }
 
   // technical
-  h = after(text, /(gross|rated|net)\s+head/i, /([\d,]+(?:\.\d+)?)\s*(m\b|meters?|metres?)/i, 60);
+  h = after(text, /gross\s+head/i, /([\d,]+(?:\.\d+)?)\s*(m\b|meters?|metres?)/i, 60)
+    || after(text, /(rated|net)\s+head/i, /([\d,]+(?:\.\d+)?)\s*(m\b|meters?|metres?)/i, 60);
   if (h) set("grossHead", parseFloat(h.match[1].replace(/,/g, "")), h.snippet);
   h = after(text, /design\s+(discharge|flow)/i, /([\d,]+(?:\.\d+)?)\s*(m3\/s|m³\/s|cumecs?|m3\/sec)/i, 60);
   if (h) set("designDischarge", parseFloat(h.match[1].replace(/,/g, "")), h.snippet);
@@ -149,8 +206,10 @@ export function extractFields(rawText, source = "document") {
   if (tl) set("txLineKm", parseFloat(tl[1]), snippetAt(text, tl.index));
   h = after(text, /transmission\s+line/i, /([\d]+(?:\.\d+)?)\s*(km|kilomet)/i, 90);
   if (h) set("txLineKm", parseFloat(h.match[1]), h.snippet);
-  const ss = text.match(/([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:\d{2,3}\s*kV\s+)?sub[- ]?station/);
-  if (ss && !/^(the|a|an|nea|new|proposed|existing|this|grid)$/i.test(ss[1].split(" ")[0])) set("substation", ss[1], snippetAt(text, ss.index));
+  for (const ss of text.matchAll(/([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\s+(?:\d{2,3}\s*kV\s+)?[Ss]ub[- ]?[Ss]tation/g)) {
+    if (/^(the|a|an|nea|new|proposed|existing|this|grid|evacuation|connecting|nearest|interconnection|power|kv)$/i.test(ss[1].split(" ")[0])) continue;
+    set("substation", ss[1], snippetAt(text, ss.index)); break;
+  }
   if (/sub[- ]?station[^.]{0,80}(under construction|being constructed|yet to be (built|completed|constructed))/i.test(text)) set("substationStatus", "under_construction", (text.match(/sub[- ]?station[^.]{0,80}(under construction|being constructed|yet to be (built|completed|constructed))/i) || [""])[0]);
   else if (/sub[- ]?station[^.]{0,60}(proposed|planned|not yet started)/i.test(text)) set("substationStatus", "planned", (text.match(/sub[- ]?station[^.]{0,60}(proposed|planned|not yet started)/i) || [""])[0]);
   const epc = text.match(/(EPC|turnkey)\s+(contract|contractor|basis)/i);
