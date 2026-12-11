@@ -145,6 +145,13 @@ function renderSearchLinks() {
 
 function addDocFromText(doc, text) {
   const clean = normalise(text);
+  // files served by id ("/api/documents/623fa558-…") get a readable name from their own first page
+  if (/^[0-9a-f]{8}-[0-9a-f-]{20,}(\.pdf)?$/i.test(doc.name || "")) {
+    const head = clean.slice(0, 1500);
+    const kind = (head.match(/monthly\s+progress\s+report|progress\s+report|annual\s+report|rating\s+rationale|press\s+release|detailed\s+project\s+report|prospectus|feasibility\s+study/i) || [])[0];
+    const period = (head.match(/\b(Baishakh|Baisakh|Jestha|Jeth|Ashadh|Asar|Shrawan|Saun|Bhadra|Ashwin|Asoj|Kartik|Mangsir|Poush|Push|Magh|Falgun|Chaitra)\s*,?\s*(20\d\d)\b/i) || head.match(/\b(20\d\d[\/-]\d{2,4})\b/) || [])[0];
+    if (kind) doc.name = kind.replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) + (period ? ` – ${period}` : "") + (doc.url ? ` (${new URL(doc.url).hostname.replace(/^www\./, "")})` : "");
+  }
   docText.set(doc.id, clean);
   doc.chars = clean.length;
   doc.fields = extractFields(clean, doc.name);
