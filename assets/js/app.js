@@ -1,5 +1,5 @@
 import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore } from "./benchmarks.js";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js";
 import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js";
 import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js";
 import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js";
@@ -668,6 +668,7 @@ function renderMethod() {
       ${[["highHazard", "Recent flood / GLOF damage to hydropower"], ["mountain", "Mountain districts (moderate hazard)"], ["remote", "Remote / logistics-constrained"]].map(([k, l]) => `<label class="small" for="g-${k}"><b>${l}</b></label><textarea id="g-${k}" data-geo="${k}" rows="3">${esc(s.geo[k].join(", "))}</textarea>`).join("")}</article>
     <article class="card"><h2>Scoring curves</h2><p class="small muted">Value → score points used for the main indicators (between points the score is interpolated).</p><div class="table-wrap"><table><tbody>
       ${[["Cost/MW ROR (cr)", CURVES.costPerMW.ROR], ["Cost/MW PROR (cr)", CURVES.costPerMW.PROR], ["Plant load factor %", CURVES.plf], ["Dry share ROR %", CURVES.dryShare.ROR], ["Debt %", CURVES.debtPct], ["Min DSCR", CURVES.minDSCR], ["Equity IRR %", CURVES.equityIRR], ["Payback yrs", CURVES.payback], ["Promoter operating MW", CURVES.promoterMW], ["Size MW", CURVES.sizeMW], ["Entry price ÷ face value", CURVES.entryPremium]].map(([l, c]) => `<tr><th style="text-transform:none">${l}</th><td class="small">${c.map(([x, y]) => `${x}→${y}`).join(" · ")}</td></tr>`).join("")}
+      <tr><th style="text-transform:none">IPO progress (SEBON stage)</th><td class="small">${IPO_STAGES.map((x) => `${esc(x[1])} → ${x[2]}${x[3] !== null ? ` (~${x[3]} yr to IPO)` : ""}`).join(" · ")}. Stage 1–3 pending over ${IPO_STALE_MONTHS} months: −15.</td></tr>
     </tbody></table></div></article>
     <article class="card"><h2>Policy context (as of ${POLICY_AS_OF})</h2>${POLICY_NOTES.map((n) => `<p class="small"><b>${n.title}.</b> ${esc(n.text)} <a href="${n.source}" target="_blank" rel="noopener">Source</a></p>`).join("")}</article>
     <article class="card"><h2>Data sources &amp; team</h2>

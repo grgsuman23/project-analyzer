@@ -189,3 +189,19 @@ export function ratingScore(text) {
   const base = { AAA: 100, AA: 92, A: 82, BBB: 68, BB: 50, B: 30, C: 10, D: 0 }[m[1]];
   return Math.max(0, Math.min(100, base + (m[2] === "+" ? 4 : m[2] === "-" ? -4 : 0)));
 }
+
+// IPO progress through SEBON (IPO Application Status, stage-wise). Score = how close an exit/listing is;
+// years = typical time from that stage to IPO allotment (edit "Expected years until IPO" to override).
+export const IPO_STAGES = [
+  // [value, label, score, yearsToIPO]
+  ["listed", "Listed on NEPSE", 100, 0],
+  ["approved", "SEBON approved – issue pending", 90, 0.5],
+  ["5", "Stage 5 – reply under review", 75, 0.75],
+  ["4", "Stage 4 – reply received", 65, 1],
+  ["3", "Stage 3 – comment sent", 55, 1.5],
+  ["2", "Stage 2 – under preliminary review", 45, 1.75],
+  ["1", "Stage 1 – application received", 35, 2],
+  ["not_yet", "Not yet applied to SEBON", 20, null],
+];
+export const IPO_STALE_MONTHS = 24; // an application sitting at Stage 1–3 longer than this is treated as stuck
+

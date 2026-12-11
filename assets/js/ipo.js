@@ -1,3 +1,5 @@
+import { IPO_STAGES } from "./benchmarks.js";
+
 // IPO status: listed on NEPSE (via Merolagani's listed-company list) or found in SEBON's
 // IPO application (pipeline) / approved lists, which SEBON publishes as PDFs.
 
@@ -54,6 +56,15 @@ export function findInSebon(text, name, kind) {
   return { kind, stage, snippet, date, pricing, manager };
 }
 
+// "2082/10/20" (Bikram Sambat) -> approximate ISO date (Baisakh 1 ≈ 14 April)
+function bsToIso(bs) {
+  const m = String(bs || "").match(/^(20\d\d)\/(\d{1,2})\/(\d{1,2})$/);
+  if (!m) return null;
+  const base = new Date(Date.UTC(+m[1] - 57, 3, 14));
+  base.setUTCDate(base.getUTCDate() + Math.round((+m[2] - 1) * 30.44) + (+m[3] - 1));
+  return base.toISOString().slice(0, 10);
+}
+
 /** Turn lookup results into fields + evidence for the analyser. */
 export function ipoFields(res) {
   const f = {}, ev = [];
@@ -66,10 +77,14 @@ export function ipoFields(res) {
   const hit = res.approved || res.pipeline;
   if (hit) {
     const approved = !!res.approved;
-    const years = approved ? 0.5 : hit.stage && hit.stage.n >= 4 ? 1 : 2;
+    const key = approved ? "approved" : hit.stage ? String(hit.stage.n) : null;
+    const years = (IPO_STAGES.find((x) => x[0] === key) || [])[3] ?? 2;
     const where = approved ? `SEBON IPO approved list (${res.approvedTitle || "latest"})`
       : `SEBON IPO application list, Stage ${hit.stage ? hit.stage.n + ": " + hit.stage.label : "?"} (${res.pipelineTitle || "latest"})`;
     f.ipoStatus = { value: "pipeline", snippet: hit.snippet, source: where, confidence: "high" };
+    if (key) f.ipoStage = { value: key, snippet: hit.snippet, source: where, confidence: "high" };
+    const ad = bsToIso(hit.date);
+    if (ad && !approved) f.ipoAppliedDate = { value: ad, snippet: `Applied to SEBON on ${hit.date} BS`, source: where, confidence: "high" };
     f.yearsToIPO = { value: String(years), snippet: `Estimated from ${approved ? "SEBON approval" : "pipeline stage"}; edit if you know better`, source: where, confidence: "low" };
     return { fields: f, evidence: ev, summary: approved ? "IPO approved by SEBON" : `In SEBON IPO pipeline${hit.stage ? ", Stage " + hit.stage.n + " (" + hit.stage.label + ")" : ""}` };
   }

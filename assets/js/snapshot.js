@@ -140,7 +140,7 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   const short = (d.company || d.name || "Project").replace(/\b([A-Z])\.(?=[A-Z])/g, "$1").replace(/\b(Private|Pvt\.?|Limited|Ltd\.?|Company|Co\.)(?=\s|$)/gi, "").replace(/[.\s]+$/, "").replace(/\s+/g, " ").trim();
   const meLabel = short.split(" ")[0].length >= 3 ? short.split(" ")[0] : short;
   const { good, bad, peers } = snapshotTiles({ a, d, pool, short: meLabel });
-  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null, d.rating ? String(d.rating).replace(/(\S)\s*\[[^\]]*\]?.*$/, "$1") : null, IPO_LABEL[d.ipoStatus] || null].filter(Boolean);
+  const pills = [d.mw && `${f(num(d.mw))} MW`, TYPE_LABEL[d.type] || null, [d.river, d.district].filter(Boolean).join(", ") || null, d.rating ? String(d.rating).replace(/(\S)\s*\[[^\]]*\]?.*$/, "$1") : null, (d.ipoStatus === "pipeline" && d.ipoStage ? (d.ipoStage === "approved" ? "IPO approved by SEBON" : `IPO: SEBON Stage ${d.ipoStage} of 5`) : IPO_LABEL[d.ipoStatus]) || null].filter(Boolean);
   // group web pages by site; keep PDF / file names; label AI research
   const ok = (docs || []).filter((x) => x.status === "ok");
   const sites = {};

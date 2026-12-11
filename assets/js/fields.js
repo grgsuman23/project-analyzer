@@ -84,6 +84,8 @@ export const FIELDS = [
   { id: "entryPrice", section: "investment", label: "Your entry price per share", unit: "Rs", type: "num" },
   { id: "faceValue", section: "investment", label: "Face value per share", unit: "Rs", type: "num" },
   { id: "ipoStatus", section: "investment", label: "IPO status", type: "select", options: [["", "Unknown"], ["listed", "Already listed"], ["pipeline", "IPO in SEBON pipeline"], ["not_yet", "Not yet applied"]] },
+  { id: "ipoStage", section: "investment", label: "SEBON IPO stage", type: "select", options: [["", "Unknown"], ["approved", "SEBON approved – issue pending"], ["5", "Stage 5 – reply under review"], ["4", "Stage 4 – reply received"], ["3", "Stage 3 – comment sent"], ["2", "Stage 2 – under preliminary review"], ["1", "Stage 1 – application received"]], help: "From SEBON's stage-wise IPO application list" },
+  { id: "ipoAppliedDate", section: "investment", label: "IPO application date (SEBON)", type: "date" },
   { id: "yearsToIPO", section: "investment", label: "Expected years until IPO", unit: "years", type: "num" },
 ];
 

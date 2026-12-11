@@ -40,3 +40,10 @@ test("listed and not-found outcomes", () => {
   assert.equal(ipoFields({ listed: { symbol: "MKHL", name: "Mai Khola Hydropower Limited", ltp: 492 } }).fields.ipoStatus.value, "listed");
   assert.equal(ipoFields({ searched: true }).fields.ipoStatus.value, "not_yet");
 });
+
+test("pipeline hit records the SEBON stage and application date", () => {
+  const r = findInSebon(PIPE, "Numbur Himalaya Hydropower Ltd", "pipeline");
+  const f = ipoFields({ pipeline: r, pipelineTitle: "2083/08/09" }).fields;
+  assert.equal(f.ipoStage.value, "4");
+  assert.match(f.ipoAppliedDate.value, /^2024-12-2\d$/); // 2081/09/07 BS ≈ 22 Dec 2024
+});

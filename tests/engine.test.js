@@ -61,3 +61,16 @@ test("thin data gives provisional verdict", () => {
   const a = analyse({ name: "X", mw: 10, costCr: 200, energyGWh: 60, ppaStatus: "signed" }, {});
   assert.equal(a.verdict.code, "data");
 });
+
+test("IPO stage is scored: later SEBON stages score higher, stuck applications lose points", async () => {
+  const { analyse } = await import("../assets/js/engine.js");
+  const base = { mw: 11, type: "ROR", energyGWh: 69, dryGWh: 24, costCr: 218, stage: "construction", ppaStatus: "signed", ipoStatus: "pipeline" };
+  const sc = (extra) => analyse({ ...base, ...extra }).metrics.find((m) => m.id === "ipoStage");
+  assert.equal(sc({ ipoStage: "1" }).score, 35);
+  assert.equal(sc({ ipoStage: "4" }).score, 65);
+  assert.equal(sc({ ipoStage: "approved" }).score, 90);
+  assert.equal(sc({ ipoStatus: "listed" }).score, 100);
+  assert.equal(sc({ ipoStage: "1", ipoAppliedDate: "2023-01-10" }).score, 20); // pending ~4 years at Stage 1
+  const liq = analyse({ ...base, ipoStage: "1" }).metrics.find((m) => m.id === "liquidity");
+  assert.equal(liq.value, 5); // 2 years to IPO + 3-year promoter lock-in
+});

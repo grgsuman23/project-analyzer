@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf } from "./benchmarks.js";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;
@@ -67,8 +67,13 @@ export function derive(d, s) {
   const late = validDate(d.rcodOriginal) && d.stage !== "operating" ? yearsBetween(d.rcodOriginal, new Date()) * 12 : null;
   out.monthsLate = late !== null && late > 0 ? late : late !== null ? 0 : null;
   out.entryPremium = has(d.entryPrice) ? num(d.entryPrice) / (num(d.faceValue) || s.faceValue) : null;
+  const stageKey = d.ipoStatus === "listed" ? "listed" : d.ipoStage || (d.ipoStatus === "not_yet" ? "not_yet" : null);
+  const stage = stageKey ? IPO_STAGES.find((x) => x[0] === stageKey) : null;
+  out.ipoStage = stage ? { key: stage[0], label: stage[1], score: stage[2], years: stage[3] } : null;
+  out.ipoMonthsPending = validDate(d.ipoAppliedDate) && d.ipoStatus !== "listed" ? Math.max(0, yearsBetween(d.ipoAppliedDate, new Date()) * 12) : null;
   if (d.ipoStatus === "listed") out.yearsToLiquidity = 0;
   else if (has(d.yearsToIPO)) out.yearsToLiquidity = num(d.yearsToIPO) + s.lockInYears;
+  else if (out.ipoStage && out.ipoStage.years !== null) out.yearsToLiquidity = out.ipoStage.years + s.lockInYears;
   else out.yearsToLiquidity = null;
   return out;
 }
@@ -306,6 +311,15 @@ export function buildMetrics(d, s, dv, fin) {
     "Entry price is close to face value.", "You pay a large premium over face value, which cuts your return."));
   push(metric("investment", "liquidity", "Years until shares are tradable", 1, dv.yearsToLiquidity, interp(CURVES.yearsToLiquidity, dv.yearsToLiquidity), dv.yearsToLiquidity === null ? "—" : fmtN(dv.yearsToLiquidity, " yrs"),
     "Shares become tradable fairly soon.", `Capital is locked for a long time (IPO plus ${s.lockInYears}-year promoter lock-in).`));
+  if (dv.ipoStage) {
+    const st = dv.ipoStage;
+    const stuck = dv.ipoMonthsPending !== null && dv.ipoMonthsPending > IPO_STALE_MONTHS && ["1", "2", "3"].includes(st.key);
+    const sc = st.score - (stuck ? 15 : 0);
+    const pend = dv.ipoMonthsPending !== null && st.key !== "listed" && st.key !== "not_yet" ? ` · pending ${fmtN(dv.ipoMonthsPending, " months", 0)}` : "";
+    push(metric("investment", "ipoStage", "IPO progress (SEBON stage)", 2, st.key, sc, st.label + pend,
+      st.key === "listed" ? "Already listed: shares have a market price and a clear exit after lock-in." : "IPO is well advanced at SEBON; listing should not be far off.",
+      stuck ? `IPO application has been pending at SEBON for ${fmtN(dv.ipoMonthsPending, "", 0)} months without moving past ${st.label.split(" –")[0]}.` : st.key === "not_yet" ? "No IPO application at SEBON yet, so listing (and your exit) is still some years away." : "IPO is at an early SEBON stage; listing is still some way off."));
+  }
   if (fin && dv.entryPremium !== null) push(metric("investment", "investorIRR", "Your IRR at entry price (modelled)", 3, fin.investorIRR, interp(CURVES.equityIRR, fin.investorIRR), fmtN(fin.investorIRR, "%"),
     "Return at your entry price is attractive.", "Return at your entry price is weak."));
   return M;
