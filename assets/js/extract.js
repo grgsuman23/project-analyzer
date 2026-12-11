@@ -267,6 +267,12 @@ export function extractFields(rawText, source = "document") {
   else if (ppaAwait) set("ppaStatus", "applied", snippetAt(text, ppaAwait.index), "medium");
   h = after(text, /(power\s+purchase\s+agreement|\bPPA\b)[^.]{0,40}?(signed|concluded|executed|dated|date)\s*(on|:)?/i, DATE_RX, 60);
   if (h) { const dt = parseDate(h.match[1]); if (dt) set("ppaDate", dt.iso, h.snippet + (dt.bs ? " (BS date converted)" : "")); }
+  // value-first: "NPR 4.8 per kWh for the wet season ... and NPR 8.4 per kWh for the dry season"
+  for (const m of text.matchAll(/(?:NPR|Rs\.?)\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)\s+(?:for|in|during)\s+(?:the\s+)?(dry|wet|rainy|monsoon)\s+season/gi)) {
+    const v = parseFloat(m[1]);
+    if (/dry/i.test(m[2]) && v > 4 && v < 20) set("dryRate", v, snippetAt(text, m.index), "high");
+    if (!/dry/i.test(m[2]) && v > 2 && v < 15) set("wetRate", v, snippetAt(text, m.index), "high");
+  }
   h = after(text, /dry\s+season[^.]{0,40}?(rate|tariff|price)?/i, /(?:rs\.?|npr)?\s*(\d{1,2}\.\d{1,2})\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)/i, 80);
   if (h && parseFloat(h.match[1]) > 4 && parseFloat(h.match[1]) < 20) set("dryRate", parseFloat(h.match[1]), h.snippet);
   h = after(text, /(wet|rainy|monsoon)\s+season[^.]{0,40}?(rate|tariff|price)?/i, /(?:rs\.?|npr)?\s*(\d{1,2}\.\d{1,2})\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)/i, 80);

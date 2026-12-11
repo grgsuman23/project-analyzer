@@ -158,3 +158,9 @@ test("news of grid connection / commercial operation marks the plant operating",
   assert.equal(g.stage.value, "operating");
   assert.equal(g.codDate.value, "2025-10-06");
 });
+
+test("tariffs written value-first are assigned to the right season", () => {
+  const f = extractFields("The pre-defined tariff rates are NPR 4.8 per kWh for the wet season (June to November) and NPR 8.4 per kWh for the dry season. Additionally, there is a 3% annual escalation.", "rating");
+  assert.equal(f.wetRate.value, 4.8);
+  assert.equal(f.dryRate.value, 8.4);
+});
