@@ -41,11 +41,12 @@ const docText = new Map(); // doc id -> full text (kept in memory only)
 let backendUrl = load("ha.backend", "") || window.HA_CONFIG?.backendUrl || "";
 let backendInfo = { ok: false, ai: false, team: false };
 const NO_BACKEND = "Connect the free Google Apps Script backend in Method & settings to fetch links, use AI research or the team library. Uploading PDFs works without it.";
+const SITE_DOWN = "The site is down or under maintenance right now. Try again later — meanwhile enter the company name and use “Find credit ratings”, or paste a report or news link.";
 async function apiGet(params) {
   if (!backendUrl) throw new Error(NO_BACKEND);
   const r = await fetch(`${backendUrl}?${new URLSearchParams(params)}`, { redirect: "follow" });
   const j = await r.json().catch(() => { throw new Error("The backend did not answer. Check the Backend URL and that the web app is deployed for “Anyone”."); });
-  if (j.error) throw new Error(j.error);
+  if (j.error) throw new Error(/answered (502|503|504|520|521|522|523|524)\b/.test(j.error) ? `${j.error.replace(/\.$/, "")}: ${SITE_DOWN}` : /DNS/.test(j.error) ? "That web address does not exist (check the spelling, or try without “www.”)." : j.error);
   return j;
 }
 async function apiPost(body) {
