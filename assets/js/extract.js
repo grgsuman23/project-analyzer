@@ -15,6 +15,8 @@ export function normalise(text) {
     .replace(/[\u2013\u2014]/g, "-")
     // PDF text often splits tokens: "CARE - NP", "July 1 5 , 202 5"
     .replace(/CARE\s*-\s*NP/g, "CARE-NP").replace(/ICRANP\s*-\s*IR/g, "ICRANP-IR")
+    .replace(/(\d)\s+-\s+(MW|megawatt)\b/gi, "$1-$2") // "30 - MW" -> "30-MW"
+    .replace(/\b([A-Z])\s(ydropower|ydro|roject|ationale|he|ower|imited|ompany|nergy|ating|lant|hola)\b/g, "$1$2") // "H ydropower P roject"
     .replace(/\bp\s+er\s+(kwh|unit|annum|mw)\b/gi, "per $1").replace(/(\d)\s*M\s+U\b/g, "$1 MU")
     .replace(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d)\s(\d)\b/g, "$1 $2$3")
     .replace(/\b(20\d)\s(\d)\b/g, "$1$2")
@@ -228,25 +230,30 @@ export function extractFields(rawText, source = "document") {
   else {
     // most frequent MW figure; ties go to the one mentioned first (headline / opening paragraph)
     const hits = [...text.matchAll(/([\d]+(?:\.\d+)?)[\s-]*(?:MW|megawatts?)\b/gi)].map((m) => ({ v: parseFloat(m[1]), i: m.index })).filter((x) => x.v > 0.5 && x.v < 2000);
+    // "the company's 30-MW Khani Khola (Dolakha) Hydropower Project": a capacity tied to a named project
+    const named = text.match(/(\d+(?:\.\d+)?)[\s-]*(?:MW|megawatts?)\s+(?:[A-Z][A-Za-z'-]+\s+){1,5}(?:\([A-Z][A-Za-z ]{2,25}\)\s+)?(?:Hydro[- ]?(?:power|electric(?:ity)?)|HPP|HEP|Small\s+Hydro)/);
     if (hits.length) {
       const stat = {};
       hits.forEach((x) => { const k = String(x.v); stat[k] = stat[k] || { v: x.v, n: 0, first: x.i }; stat[k].n++; });
       const best = Object.values(stat).sort((a, b) => b.n - a.n || a.first - b.first)[0];
-      set("mw", best.v, snippetAt(text, best.first), "low");
+      // the named-project figure counts as medium only when it is also the document's main MW figure (not a neighbour's)
+      if (named && parseFloat(named[1]) === best.v) set("mw", best.v, snippetAt(text, named.index), "medium");
+      else set("mw", best.v, snippetAt(text, best.first), "low");
     }
   }
 
   // name
   {
     const cands = {};
-    for (const m of text.matchAll(/([A-Z][A-Za-z\- ]{2,50}?(?:Khola|Nadi|River|Gad|Gadh)?\s*(?:Hydro[- ]?electric|Hydropower|Small Hydropower|HEP|HPP)\s*(?:Project)?)/g)) {
+    for (const m of text.matchAll(/([A-Z][A-Za-z\- ]{2,50}?(?:Khola|Nadi|River|Gad|Gadh)?(?:\s*\([A-Z][A-Za-z ]{2,25}\))?\s*(?:Hydro[- ]?electric|Hydropower|Small Hydropower|HEP|HPP)\s*(?:Project)?)/g)) {
+      if (/^\s*(?:Limited|Ltd|Company|Pvt|Private|Co\.)/.test(text.slice(m.index + m[1].length, m.index + m[1].length + 12))) continue; // a company name, not a project
       const n = m[1].trim().replace(/\s+/g, " ").replace(/^(?:MW|KW|the|a|an|Our|Project|Welcome to)\s+/i, "");
       if (n.split(" ").some((w) => /^[a-z]/.test(w)) || n.split(" ").length < 2) continue; // "Future with Clean Hydropower" is a slogan, not a name
       const k = n.replace(/\s+Project$/, "");
       cands[k] = cands[k] || { n, c: 0, i: m.index };
       cands[k].c++; if (/Project$/.test(n)) cands[k].n = n;
     }
-    const best = Object.values(cands).sort((a, b) => b.c - a.c || a.i - b.i)[0];
+    const best = Object.values(cands).sort((a, b) => (b.c + (/Project$/.test(b.n) ? 1 : 0)) - (a.c + (/Project$/.test(a.n) ? 1 : 0)) || a.i - b.i)[0];
     if (best) set("name", best.n, snippetAt(text, best.i), "low");
   }
   const co = text.match(/((?:[A-Z]\.){1,6}[A-Z]?\.?\s+[A-Za-z&\- ]{2,50}?|[A-Z][A-Za-z&\- ]{2,60}?)(?:Hydropower|Hydro Power|Jalvidyut|Jal Vidyut|Energy|Power|Urja)\s+(?:Company\s+)?(?:Limited|Ltd\.?|Pvt\.? Ltd\.?|Private Limited)/);

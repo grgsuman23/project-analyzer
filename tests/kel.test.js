@@ -46,3 +46,13 @@ test("a rating rationale outranks a company website; template pages lose ties", 
   const low = mergeExtractions([{ mw: { value: 25, confidence: "medium", w: 0 } }, { mw: { value: 30, confidence: "low", w: 2 } }]);
   assert.equal(low.mw.value, 25, "a weak count-based figure from a rating PDF does not override an explicit website figure");
 });
+
+test("ICRA PDF text with split words and spaced hyphens (Sasha Engineering, Khani Khola)", async () => {
+  const { extractFields, normalise } = await import("../assets/js/extract.js");
+  const t = normalise("R ationale T he rating actions remain constrained by a further 15% cost escalations in the company's 30 - MW Khani Khola (Dolakha) H ydropower P roject ( HPP ). The latest estimated project cost is NPR 6,731 million (NPR ~ 224 million/MW) , ~80% of which is debt financed.");
+  const f = extractFields(t, "ICRA");
+  assert.equal(f.mw.value, 30);
+  assert.notEqual(f.mw.confidence, "low");
+  assert.equal(f.costCr.value, 673.1);
+  assert.match(f.name.value, /Khani Khola/);
+});
