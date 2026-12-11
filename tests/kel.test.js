@@ -65,3 +65,10 @@ test("ICRA rationale for Tamor Energy: named project from lower-case prose; cost
   assert.equal(f.name.value, "Upper Tamor Hydropower Project");
   assert.equal(f.costCr.value, 5700);
 });
+
+test("peaking share is not mistaken for the dry-season share", async () => {
+  const { extractFields, normalise } = await import("../assets/js/extract.js");
+  const f = extractFields(normalise("The project has contract energy of 1,480GWh at plant load factor of ~ 66%. Better tariffs given its peaking capacity (~26% higher rate for 4 - 6 hours peaking, against non - peaking dry energy rate; ~1 8 % of annual energy is expected to avail this, as per the PPA). Design discharge of 68.64 m 3 /s and gross head of 464 metres."), "ICRA");
+  assert.equal(f.energyGWh.value, 1480);
+  assert.equal(f.dryGWh, undefined);
+});

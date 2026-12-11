@@ -16,6 +16,9 @@ export function normalise(text) {
     // PDF text often splits tokens: "CARE - NP", "July 1 5 , 202 5"
     .replace(/CARE\s*-\s*NP/g, "CARE-NP").replace(/ICRANP\s*-\s*IR/g, "ICRANP-IR")
     .replace(/(\d)\s+-\s+(MW|megawatt)\b/gi, "$1-$2") // "30 - MW" -> "30-MW"
+    .replace(/~\s?(\d)\s(\d)\s?%/g, "~$1$2%") // "~1 8 %" -> "~18%"
+    .replace(/\bmetr\s?e\s?s\b/g, "metres").replace(/\bmet\s?ers\b/g, "meters")
+    .replace(/(\d)\s*m\s+3\s*\/\s*s\b/g, "$1 m3/s") // "68.64 m 3 /s"
     .replace(/\b([A-Z])\s(ydropower|ydro|roject|ationale|he|ower|imited|ompany|nergy|ating|lant|hola)\b/g, "$1$2") // "H ydropower P roject"
     .replace(/\bp\s+er\s+(kwh|unit|annum|mw)\b/gi, "per $1").replace(/(\d)\s*M\s+U\b/g, "$1 MU")
     .replace(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d)\s(\d)\b/g, "$1 $2$3")
@@ -290,9 +293,13 @@ export function extractFields(rawText, source = "document") {
     const m = text.match(new RegExp(GWH + String.raw`[^.]{0,80}?(during|in)\s+the\s+dry[\s-]+season`, "i"));
     if (m) set("dryGWh", toGWh(m[1], m[2]), snippetAt(text, m.index), "medium");
   }
-  if (!out.dryGWh) {
-    h = after(text, /dry\s+(season\s+)?(energy|generation)/i, /(\d{1,2}(?:\.\d+)?)\s*%/, 80);
-    if (h && out.energyGWh) set("dryGWh", (out.energyGWh.value * parseFloat(h.match[1])) / 100, h.snippet, "medium");
+  if (!out.dryGWh && out.energyGWh) {
+    // "dry season energy is ~34% of the total" — but not "dry energy rate; ~18% of annual energy (peaking)…"
+    for (const m of text.matchAll(/dry\s+(?:season\s+)?(?:energy|generation)(?!\s+(?:tariff|rate|price))([^%]{0,60}?)(\d{1,2}(?:\.\d+)?)\s*%/gi)) {
+      if (/peak|tariff|rate|;|\.\s/i.test(m[1])) continue;
+      set("dryGWh", (out.energyGWh.value * parseFloat(m[2])) / 100, snippetAt(text, m.index), "medium");
+      break;
+    }
   }
 
   // technical
