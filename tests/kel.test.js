@@ -108,3 +108,14 @@ test("withdrawn ratings are ignored; spaced 'BB +'; rating agency boilerplate is
   assert.equal(i.rating.value, "[ICRANP-IR] BB+");
   assert.equal(i.groupCompanies, undefined);
 });
+
+test("Habitat Power: unitless energy rows on the site; split money and 'debt - to - equity' in the CARE PDF", async () => {
+  const { extractFields, normalise } = await import("../assets/js/extract.js");
+  const site = extractFields(normalise(" Salient Features\n Type of Scheme\n Run-of-river\n Gross Head\n 206.9 m\n Installed Capacity\n 9.9 MW\n PPA Capacity\n 9.4 MW\n Average Annual Energy after Outage\n 54.54\n Deemed Wet Energy\n 38.054\n Deemed Dry Energy\n 16.495\n"), "site");
+  assert.equal(site.mw.value, 9.9);
+  assert.equal(site.energyGWh.value, 54.54);
+  assert.equal(site.dryGWh.value, 16.495);
+  const care = extractFields(normalise("Estimated cost of the project has been revised to Rs. 2, 450 Mn (Rs. 2 48 Mn per MW), which is proposed to be funded in a debt - to - equity ratio of 69 : 31 (i.e. Rs. 1, 70 0 Mn term loan and Rs. 75 0 Mn equity)."), "CARE");
+  assert.equal(care.costCr.value, 245);
+  assert.equal(care.debtPct.value, 69);
+});

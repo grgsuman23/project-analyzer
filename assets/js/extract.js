@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=39";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=40";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -16,6 +16,9 @@ export function normalise(text) {
     // PDF text often splits tokens: "CARE - NP", "July 1 5 , 202 5"
     .replace(/CARE\s*-\s*NP/g, "CARE-NP").replace(/ICRANP\s*-\s*IR/g, "ICRANP-IR")
     .replace(/(\d)\s+-\s+(MW|megawatt)\b/gi, "$1-$2") // "30 - MW" -> "30-MW"
+    // money split by the PDF: "Rs. 2, 450 Mn", "Rs. 2 48 Mn", "1, 70 0 Mn" -> "Rs. 2,450 Mn", "Rs. 248 Mn"
+    .replace(/\b(Rs\.?|NPR|NRs\.?)\s*(\d[\d,]*(?:\s+[\d,]+){1,3}(?:\.\d+)?)\s*(Mn|mn|million|crore|billion|bn|arba)\b/g, (m, a, b, c) => `${a} ${b.replace(/\s+/g, "").replace(/,(?=\d{3}\b)/g, ",")} ${c}`)
+    .replace(/\bdebt\s*-\s*to\s*-\s*equity\b/gi, "debt to equity") // "debt - to - equity ratio of 69 : 31"
     .replace(/~\s?(\d)\s(\d)\s?%/g, "~$1$2%") // "~1 8 %" -> "~18%"
     .replace(/\b(project|plant|unit|year|month|share)\s+s\b/g, "$1s").replace(/\bs\s+ince\b/g, "since").replace(/\bt\s+he\b/g, "the").replace(/\bO\s+ut\b/g, "Out")
     .replace(/\bmetr\s?e\s?s\b/g, "metres").replace(/\bmet\s?ers\b/g, "meters")
@@ -221,6 +224,11 @@ export function extractFields(rawText, source = "document") {
     if (r) set("designDischarge", parseFloat(r.m[1]), r.l, "high");
     r = line(/^(?:installed\s+|project\s+)?capacity\s*:\s*([\d,]+(?:\.\d+)?)\s*(MW|kW)\b/i) || line(/\binstalled\s+capacity\s*:\s*([\d,]+(?:\.\d+)?)\s*(MW|kW)\b/i);
     if (r) set("mw", parseFloat(r.m[1].replace(/,/g, "")) / (/kw/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
+    // salient tables that leave out the unit: "Average Annual Energy after Outage: 54.54", "Deemed Dry Energy: 16.495" (GWh)
+    r = line(/^(?:average\s+)?(?:annual|total|net|saleable|contract(?:ed)?)\b[^:]{0,40}\benergy\b[^:]{0,30}:\s*([\d,]+(?:\.\d+)?)\s*$/i);
+    if (r) { const v = parseFloat(r.m[1].replace(/,/g, "")); if (v >= 1 && v <= 20000) set("energyGWh", v, r.l + " (GWh)", "medium"); }
+    r = line(/^(?:deemed\s+|contract(?:ed)?\s+)?dry\s+(?:season\s+)?energy\b[^:]{0,20}:\s*([\d,]+(?:\.\d+)?)\s*$/i);
+    if (r) { const v = parseFloat(r.m[1].replace(/,/g, "")); if (v > 0 && v <= 10000) set("dryGWh", v, r.l + " (GWh)", "medium"); }
     r = line(/\bdry\s+(?:season\s+)?energy\s*:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i) || line(/^dry\b[^:]{0,30}:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
     if (r) set("dryGWh", parseFloat(r.m[1].replace(/,/g, "")) / (/mwh/i.test(r.m[2]) ? 1000 : 1), r.l, "high");
     r = line(/\b(?:total|annual|net|contract|ppa|saleable)\s+(?:annual\s+)?energy\b[^:]{0,15}:\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh)/i);
