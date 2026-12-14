@@ -1,6 +1,6 @@
 // Investment Snapshot: a one-glance card of strengths and red flags, each with project-vs-peer bars.
-import { peerMetrics, quantile } from "./engine.js?v=41";
-import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=41";
+import { peerMetrics, quantile } from "./engine.js?v=42";
+import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=42";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v) => (v === "" || v === null || v === undefined || !isFinite(Number(v)) ? null : Number(v));
@@ -167,7 +167,8 @@ export function snapshotTiles({ a, d, pool, short }) {
   if (good.length < 6) {
     for (const m of [...(a.metrics || [])].filter((m) => m.score >= 75 && !COVERED.has(m.id)).sort((x, y) => y.score * y.weight - x.score * x.weight)) {
       if (good.length >= 6) break;
-      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: NICE[m.id] ? NICE[m.id](m) : String(m.display ?? "").length <= 10 ? `${m.display} ${m.label.replace(/\s*\(.*\)$/, "").toLowerCase()}`.slice(0, 40) : String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10 });
+      if (good.some((g) => g.fallbackDisplay === String(m.display))) continue; // "10 km line" and "10 km to grid" are the same fact
+      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: NICE[m.id] ? NICE[m.id](m) : String(m.display ?? "").length <= 10 ? `${m.display} ${m.label.replace(/\s*\(.*\)$/, "").toLowerCase()}`.slice(0, 40) : String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10, fallbackDisplay: String(m.display) });
     }
   }
 
