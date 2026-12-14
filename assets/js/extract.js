@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=47";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=48";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -433,6 +433,29 @@ export function extractFields(rawText, source = "document") {
   if (mud) set("dryGWh", parseFloat(mud[1]), snippetAt(text, mud.index), "high");
   const mut = text.match(/contract(?:ed|ual)?\s+energy[^.]{0,40}?(\d{2,4}(?:\.\d+)?)\s*(?:MU|million\s+units|GWh)/i);
   if (mut) set("energyGWh", parseFloat(mut[1]), snippetAt(text, mut.index), "medium");
+  // PPA season split: "six-months dry energy and six-months wet energy modality", "dry season (Mid-December to Mid-April)"
+  {
+    const MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const NEP = { baisakh: 3, baishakh: 3, jestha: 4, jeth: 4, ashadh: 5, asar: 5, shrawan: 6, saun: 6, bhadra: 7, ashwin: 8, asoj: 8, kartik: 9, mangsir: 10, poush: 11, push: 11, magh: 0, falgun: 1, chaitra: 2 }; // month that starts in mid-…
+    const six = text.match(/\b(?:six|6)[\s-]*months?\s+(?:of\s+)?dry\b|\bdry\s+(?:season|energy)\s+of\s+(?:six|6)\s+months?\b|\b6\s*:\s*6\s+(?:dry|season|months)/i);
+    const four = text.match(/\b(?:four|4)[\s-]*months?\s+(?:of\s+)?dry\b|\b(?:eight|8)[\s-]*months?\s+(?:of\s+)?wet\b/i);
+    if (six) set("dryMonths", "6", snippetAt(text, six.index), "high");
+    else if (four) set("dryMonths", "4", snippetAt(text, four.index), "high");
+    else {
+      // count months from the stated season: "(Mid-December to Mid-April)" = 4; "(December to May)" = 6; "wet season (June to November)" = 6 -> dry 6
+      const sm = text.match(/\b(dry|wet)\s+season\s*\(\s*((?:mid[\s-]*)?)([A-Za-z]{3,9})\.?\s*(?:to|-|–)\s*((?:mid[\s-]*)?)([A-Za-z]{3,9})/i);
+      if (sm) {
+        const idx = (w) => { const k = w.toLowerCase(); const i = MON.indexOf(k.slice(0, 3)); return i >= 0 ? i : NEP[k] ?? null; };
+        const a = idx(sm[3]), b = idx(sm[5]);
+        if (a !== null && b !== null) {
+          const mid = sm[2] || sm[4] || NEP[sm[3].toLowerCase()] !== undefined;
+          let n = ((b - a + 12) % 12) + (mid ? 0 : 1);
+          if (/wet/i.test(sm[1])) n = 12 - n;
+          if (n === 4 || n === 6) set("dryMonths", String(n), snippetAt(text, sm.index), "medium");
+        }
+      }
+    }
+  }
   // value-first: "NPR 4.8 per kWh for the wet season ... and NPR 8.4 per kWh for the dry season"
   for (const m of text.matchAll(/(?:NPR|Rs\.?)\s*(\d{1,2}(?:\.\d{1,2})?)\s*(?:per\s+(?:unit|kwh)|\/\s*kwh)\s+(?:for|in|during)\s+(?:the\s+)?(dry|wet|rainy|monsoon)\s+season/gi)) {
     const v = parseFloat(m[1]);
