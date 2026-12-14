@@ -166,7 +166,7 @@ test("plant choice: a tie in support keeps the best-ranked figure (Sasha: templa
   assert.equal(m.costCr.value, 673.1);
 });
 
-test("PPA season split (4:8 vs 6:6) is read, and a 6:6 PPA is not held to the 30% dry minimum", async () => {
+test("PPA season split (4:8 vs 6:6) is read; the 30% dry minimum applies to 6:6, not to 4:8", async () => {
   const { extractFields } = await import("../assets/js/extract.js");
   const { analyse } = await import("../assets/js/engine.js");
   assert.equal(extractFields("a six - months dry energy and six - months wet energy modality with a net contract PLF of ~67%", "ICRA").dryMonths.value, "6");
@@ -174,6 +174,6 @@ test("PPA season split (4:8 vs 6:6) is read, and a 6:6 PPA is not held to the 30
   assert.equal(extractFields("It generates much more power during wet season when river flows are high (June to November) and less during the dry season (December to May).", "CARE").dryMonths.value, "6");
   const base = { mw: 10, type: "ROR", energyGWh: 60, dryGWh: 12, costCr: 220, ppaStatus: "signed", stage: "construction" }; // 20% dry
   const flag = (x) => analyse({ ...base, ...x }).redFlags.some((r) => /Dry-season share/.test(r.label));
-  assert.equal(flag({ dryMonths: "4" }), true);
-  assert.equal(flag({ dryMonths: "6" }), false);
+  assert.equal(flag({ dryMonths: "6" }), true);
+  assert.equal(flag({ dryMonths: "4" }), false);
 });

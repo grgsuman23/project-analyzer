@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=48";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=49";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;
@@ -216,10 +216,10 @@ export function buildMetrics(d, s, dv, fin) {
   // TECHNICAL
   push(metric("technical", "plf", "Plant load factor (contract energy)", 3, dv.plf, interp(CURVES.plf, dv.plf), fmtN(dv.plf, "%"),
     "Contract energy implies a healthy load factor.", dv.plf > 75 ? "Load factor looks optimistic; verify the hydrology (flow records, Q-design)." : "Low load factor: the plant earns on fewer hours."));
-  // the 30% minimum dry-energy benchmark belongs to 4-dry/8-wet PPAs; under a 6:6 split a lower share is not penalised
-  const six = String(d.dryMonths) === "6";
+  // the 30% minimum dry-energy benchmark belongs to 6-dry/6-wet PPAs; under a 4:8 split (only 4 dry months) a lower share is not penalised
+  const four = String(d.dryMonths) === "4";
   const dryScore = interp(CURVES.dryShare[type] || CURVES.dryShare.ROR, dv.dryShare);
-  push(metric("technical", "dryShare", six ? "Dry-season share of energy (6:6 PPA)" : "Dry-season share of energy", 2, dv.dryShare, six && dryScore !== null ? Math.max(dryScore, 60) : dryScore, fmtN(dv.dryShare, "%") + (six ? " · 6 dry / 6 wet months" : ""),
+  push(metric("technical", "dryShare", four ? "Dry-season share of energy (4:8 PPA)" : "Dry-season share of energy", 2, dv.dryShare, four && dryScore !== null ? Math.max(dryScore, 60) : dryScore, fmtN(dv.dryShare, "%") + (four ? " · 4 dry / 8 wet months" : String(d.dryMonths) === "6" ? " · 6 dry / 6 wet months" : ""),
     "Good dry-season energy, which earns the higher Rs 8.40 tariff.", "Most energy comes in the wet season, when tariffs are lower and curtailment risk is highest."));
   push(metric("technical", "type", "Project type", 1, type, { ROR: 55, PROR: 80, Storage: 85 }[type], { ROR: "Run-of-river", PROR: "Peaking ROR", Storage: "Storage" }[type],
     "Peaking/storage capability earns dry-season peak tariffs and is favoured in current policy.", "Plain run-of-river is most exposed to wet-season surplus."));

@@ -49,7 +49,7 @@ export const FIELDS = [
   { id: "ppaStatus", section: "offtake", label: "PPA status", type: "select", options: [["", "Unknown"], ["signed", "Signed"], ["applied", "Applied / awaiting"], ["none", "Not applied"]] },
   { id: "ppaType", section: "offtake", label: "PPA modality", type: "select", options: [["", "Unknown"], ["take_or_pay", "Take-or-pay"], ["take_and_pay", "Take-and-pay"]] },
   { id: "ppaDate", section: "offtake", label: "PPA date", type: "date" },
-  { id: "dryMonths", section: "offtake", label: "PPA season split", type: "select", options: [["", "Unknown"], ["4", "4 dry / 8 wet months"], ["6", "6 dry / 6 wet months"]], help: "The 30% minimum dry-energy share applies only to 4-dry / 8-wet PPAs" },
+  { id: "dryMonths", section: "offtake", label: "PPA season split", type: "select", options: [["", "Unknown"], ["4", "4 dry / 8 wet months"], ["6", "6 dry / 6 wet months"]], help: "The 30% minimum dry-energy share applies to 6-dry / 6-wet PPAs, not to 4-dry / 8-wet ones" },
   { id: "dryRate", section: "offtake", label: "Dry-season tariff", unit: "Rs/kWh", type: "num" },
   { id: "wetRate", section: "offtake", label: "Wet-season tariff", unit: "Rs/kWh", type: "num" },
   { id: "rcod", section: "offtake", label: "Current / proposed RCOD", type: "date" },

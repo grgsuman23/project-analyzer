@@ -1,6 +1,6 @@
 // Investment Snapshot: a one-glance card of strengths and red flags, each with project-vs-peer bars.
-import { peerMetrics, quantile } from "./engine.js?v=48";
-import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=48";
+import { peerMetrics, quantile } from "./engine.js?v=49";
+import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=49";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v) => (v === "" || v === null || v === undefined || !isFinite(Number(v)) ? null : Number(v));
@@ -86,7 +86,7 @@ export function snapshotTiles({ a, d, pool, short }) {
     const min = s.minDrySharePct;
     const t = { icon: "gauge", headline: `${f(dv.dryShare, 0)}%`, rows: [{ label: me, value: dv.dryShare, display: f(dv.dryShare, 0) + "%", max: 60 }, { label: "Min", value: min, display: min + "%", max: 60 }] };
     if (dv.dryShare > (s.dryShareGoodPct ?? 33)) good.push({ ...t, kind: "good", lines: [`Dry-season share above ${s.dryShareGoodPct ?? 33}%`], pri: 70 });
-    else if (dv.dryShare < min && String(d.dryMonths) !== "6") bad.push({ ...t, kind: "bad", lines: ["Thin dry-season share", "Below the 30% minimum for a 4-dry / 8-wet PPA"], pri: 65 });
+    else if (dv.dryShare < min && String(d.dryMonths) !== "4") bad.push({ ...t, kind: "bad", lines: ["Thin dry-season share", String(d.dryMonths) === "6" ? "Below the 30% minimum for a 6-dry / 6-wet PPA" : "Below the 30% minimum dry-energy share"], pri: 65 });
   }
   // peaking premium
   if (dv.peakPremiumM) {
