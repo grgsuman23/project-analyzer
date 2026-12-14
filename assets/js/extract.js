@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=38";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=39";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -156,7 +156,7 @@ export function extractFields(rawText, source = "document") {
   if (pc && +pc[1] > 0 && +pc[1] <= 100) set("progressPct", parseFloat(pc[1]), snippetAt(text, pc.index), "medium");
   // "a subsidiary of Arun Kabeli Power Limited (AKPL)"
   const sub = text.match(/subsidiary\s+of\s+([A-Z][A-Za-z.&\- ]{2,60}?(?:Limited|Ltd\.?))/);
-  if (sub) { set("promoterGroup", sub[1].trim(), snippetAt(text, sub.index), "medium"); set("groupCompanies", sub[1].trim(), snippetAt(text, sub.index), "medium"); }
+  if (sub && !/ICRA|CARE|Infomerics|Rating|Moody|Fitch|Crisil|India\b/i.test(sub[1] + text.slice(Math.max(0, sub.index - 120), sub.index))) { set("promoterGroup", sub[1].trim(), snippetAt(text, sub.index), "medium"); set("groupCompanies", sub[1].trim(), snippetAt(text, sub.index), "medium"); }
 
   // company-wide totals across several plants: "Out of the two projects aggregating 25.5 MW…",
   // "Both the projects … completed at a consolidated cost of ~NPR 4,940 million", "total annual saleable energy of both the projects is ~150 GWh"
@@ -457,7 +457,9 @@ export function extractFields(rawText, source = "document") {
   if (own) set("promoterGroup", own[1].trim(), snippetAt(text, own.index), "low");
 
   // rating
-  const rt = text.match(/\[?ICRANP(?:-IR)?\]?\s*(?:IPO\s+Grade\s*[1-5][+-]?|L?(?:AAA|AA|A|BBB|BB|B|C|D)[+-]?)|CARE[- ]NP\s*(?:IPO\s+Grade\s*[1-5][+-]?|(?:AAA|AA|A|BBB|BB|B|C|D)(?:\s?[+-](?=[\s\[(,.]|$))?)|IPO\s+Grade\s*[1-5][+-]?/i);
+  // a withdrawal notice says what the rating WAS; it is not a rating in force
+  const withdrawn = /has\s+withdrawn\s+the\s+rating|ratings?\s+(?:have\s+been\s+|has\s+been\s+|is\s+)?withdrawn|rating\s+withdrawal|notice\s+of\s+withdrawal/i.test(text.slice(0, 3000));
+  const rt = withdrawn ? null : text.match(/\[?ICRANP(?:-IR)?\]?\s*(?:IPO\s+Grade\s*[1-5][+-]?|L?(?:AAA|AA|A|BBB|BB|B|C|D)(?:\s?[+-](?=[\s\[(,.;]|$))?)|CARE[- ]NP\s*(?:IPO\s+Grade\s*[1-5][+-]?|(?:AAA|AA|A|BBB|BB|B|C|D)(?:\s?[+-](?=[\s\[(,.]|$))?)|IPO\s+Grade\s*[1-5][+-]?/i);
   if (rt) set("rating", rt[0].replace(/\s+([+-])$/, "$1").replace(/\s+/g, " ").trim(), snippetAt(text, rt.index), "high");
   if (/watch\s+with\s+negative/i.test(text)) set("ratingWatchNeg", "yes", (text.match(/[^.]{0,60}watch\s+with\s+negative[^.]{0,40}/i) || [""])[0]);
 

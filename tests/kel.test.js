@@ -99,3 +99,12 @@ test("impossible figure combinations are flagged and the model is switched off",
   assert.equal(ok.dataIssues.length, 0);
   assert.ok(ok.fin.minDSCR < 4);
 });
+
+test("withdrawn ratings are ignored; spaced 'BB +'; rating agency boilerplate is not the group", async () => {
+  const { extractFields, normalise } = await import("../assets/js/extract.js");
+  const w = extractFields(normalise("Rating Withdrawn. CARE Ratings Nepal Limited (CRNL) has withdrawn the rating of CARE-NP B+ assigned to the bank facilities of Him Parbat Hydropower Limited."), "CARE");
+  assert.equal(w.rating, undefined);
+  const i = extractFields(normalise("Him Parbat Hydropower Limited: Rating upgraded to [ICRANP - IR] BB + August 13, 2026. About ICRA Nepal Limited: ICRA Nepal Limited, the first Credit Rating Agency of Nepal, is a subsidiary of ICRA Limited (ICRA) of India."), "ICRA");
+  assert.equal(i.rating.value, "[ICRANP-IR] BB+");
+  assert.equal(i.groupCompanies, undefined);
+});
