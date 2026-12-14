@@ -1,6 +1,6 @@
 // Investment Snapshot: a one-glance card of strengths and red flags, each with project-vs-peer bars.
-import { peerMetrics, quantile } from "./engine.js?v=37";
-import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=37";
+import { peerMetrics, quantile } from "./engine.js?v=38";
+import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=38";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v) => (v === "" || v === null || v === undefined || !isFinite(Number(v)) ? null : Number(v));
@@ -57,6 +57,7 @@ export function snapshotTiles({ a, d, pool, short }) {
   const good = [], bad = [];
   const peerRow = (stat, dp = 1) => (stat.n >= 3 ? [{ label: "Peers", value: stat.v, display: f(stat.v, dp) }] : []);
 
+  for (const x of a.dataIssues || []) bad.push({ kind: "bad", icon: "alert", headline: "Figures don't fit", lines: [x.split(". ")[0] + "."], rows: [], pri: 120 });
   // knock-outs first
   for (const k of a.knockouts) bad.push({ kind: "bad", icon: "alert", headline: "Knock-out", lines: [k], rows: [], pri: 100 });
 

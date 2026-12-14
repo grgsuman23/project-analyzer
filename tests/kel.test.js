@@ -78,3 +78,24 @@ test("debt share written as a mix or 'of which is debt financed'", async () => {
   assert.equal(extractFields("budgeted at NPR 200 million/MW with a relatively lower debt mix of ~59 % as against up to 75%", "x").debtPct.value, 59);
   assert.equal(extractFields("The latest estimated project cost is NPR 6,731 million, ~80% of which is debt financed.", "x").debtPct.value, 80);
 });
+
+test("company-wide totals across several plants (Him Parbat: 5.5 MW + 20 MW)", async () => {
+  const { extractFields, normalise } = await import("../assets/js/extract.js");
+  const t = normalise("Both t he projects ( 5.5MW Sagu Khola - I HPP and 20MW Sagu Khola HPP ) were completed at a relatively lower consolidated cost of ~NPR 194 million per MW. O ut of the two projects aggregating 25.5 MW, the 5.5 MW Sagu Khola - 1 HPP is in operation since July 24, 2025 , followed by the 20MW Sagu Khola HPP s ince October 11, 2025. As per the PPA, the total annual saleable energy of both the project s is ~150 GWh with a dry energy mix of ~ 30%. The projects were completed at a consolidated cost of ~NPR 4,940 million (~NPR 194 million/MW; ~NPR 33million/GWh) and were funded in a debt - to - equity ratio of ~66:34.");
+  const f = extractFields(t, "ICRA");
+  assert.equal(f.mw.value, 25.5);
+  assert.equal(f.energyGWh.value, 150);
+  assert.equal(f.dryGWh.value, 45);
+  assert.equal(f.costCr.value, 494);
+  assert.equal(f.stage.value, "operating");
+});
+
+test("impossible figure combinations are flagged and the model is switched off", async () => {
+  const { analyse } = await import("../assets/js/engine.js");
+  const a = analyse({ mw: 5.5, type: "ROR", energyGWh: 150, dryGWh: 45, costCr: 106.7, ppaStatus: "signed", stage: "operating" });
+  assert.ok(a.dataIssues.some((x) => /more than 5.5 MW can produce/.test(x)));
+  assert.equal(a.fin, null);
+  const ok = analyse({ mw: 25.5, type: "ROR", energyGWh: 150, dryGWh: 45, costCr: 494, ppaStatus: "signed", stage: "operating" });
+  assert.equal(ok.dataIssues.length, 0);
+  assert.ok(ok.fin.minDSCR < 4);
+});

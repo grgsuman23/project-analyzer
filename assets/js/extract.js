@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=37";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=38";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -17,6 +17,7 @@ export function normalise(text) {
     .replace(/CARE\s*-\s*NP/g, "CARE-NP").replace(/ICRANP\s*-\s*IR/g, "ICRANP-IR")
     .replace(/(\d)\s+-\s+(MW|megawatt)\b/gi, "$1-$2") // "30 - MW" -> "30-MW"
     .replace(/~\s?(\d)\s(\d)\s?%/g, "~$1$2%") // "~1 8 %" -> "~18%"
+    .replace(/\b(project|plant|unit|year|month|share)\s+s\b/g, "$1s").replace(/\bs\s+ince\b/g, "since").replace(/\bt\s+he\b/g, "the").replace(/\bO\s+ut\b/g, "Out")
     .replace(/\bmetr\s?e\s?s\b/g, "metres").replace(/\bmet\s?ers\b/g, "meters")
     .replace(/(\d)\s*m\s+3\s*\/\s*s\b/g, "$1 m3/s") // "68.64 m 3 /s"
     .replace(/\b([A-Z])\s(ydropower|ydro|roject|ationale|he|ower|imited|ompany|nergy|ating|lant|hola)\b/g, "$1$2") // "H ydropower P roject"
@@ -156,6 +157,26 @@ export function extractFields(rawText, source = "document") {
   // "a subsidiary of Arun Kabeli Power Limited (AKPL)"
   const sub = text.match(/subsidiary\s+of\s+([A-Z][A-Za-z.&\- ]{2,60}?(?:Limited|Ltd\.?))/);
   if (sub) { set("promoterGroup", sub[1].trim(), snippetAt(text, sub.index), "medium"); set("groupCompanies", sub[1].trim(), snippetAt(text, sub.index), "medium"); }
+
+  // company-wide totals across several plants: "Out of the two projects aggregating 25.5 MW…",
+  // "Both the projects … completed at a consolidated cost of ~NPR 4,940 million", "total annual saleable energy of both the projects is ~150 GWh"
+  {
+    const agg = text.match(/(?:two|three|four|five|both(?:\s+the)?|\d)\s+projects?\s+(?:aggregating|totall?ing|with\s+(?:a\s+)?(?:combined|total|aggregate)\s+capacity\s+of|having\s+(?:a\s+)?(?:combined|total)\s+capacity\s+of)\s+~?\s*([\d,]+(?:\.\d+)?)\s*MW/i);
+    if (agg) {
+      set("mw", parseFloat(agg[1].replace(/,/g, "")), snippetAt(text, agg.index) + " (all the company's plants together)", "high");
+      const cc = text.match(/consolidated\s+(?:project\s+)?cost\s+of\s+~?\s*(?:NPR|Rs\.?)\s*([\d,]+(?:\.\d+)?)\s*(million|billion|crore|arba|mn|bn)\b(?!\s*(?:per|\/)\s*(?:MW|GWh))/i);
+      if (cc) { const c = moneyToCrore(cc[1], cc[2]); if (c) set("costCr", Math.round(c * 100) / 100, snippetAt(text, cc.index), "high"); }
+      const ce = text.match(/(?:saleable|contract(?:ed)?)\s+energy\s+of\s+(?:both|all)\s+(?:the\s+)?projects?\s+is\s+~?\s*([\d,]+(?:\.\d+)?)\s*(GWh|MU|million\s+units)/i);
+      if (ce) {
+        const e = parseFloat(ce[1].replace(/,/g, ""));
+        set("energyGWh", e, snippetAt(text, ce.index), "high");
+        const dm = text.slice(ce.index, ce.index + 160).match(/dry\s+energy\s+mix\s+of\s+~?\s*(\d{1,2}(?:\.\d+)?)\s*%/i);
+        if (dm) set("dryGWh", Math.round(e * parseFloat(dm[1])) / 100, snippetAt(text, ce.index), "high");
+      }
+      const ops = [...text.matchAll(/in\s+operation\s+since\s+([A-Z][a-z]+\s+\d{1,2},?\s+20\d\d)|since\s+([A-Z][a-z]+\s+\d{1,2},?\s+20\d\d)/g)].map((x) => parseDate(x[1] || x[2])).filter(Boolean).map((x) => x.iso).sort();
+      if (ops.length) { set("stage", "operating", snippetAt(text, agg.index), "high"); set("codDate", ops[ops.length - 1], snippetAt(text, agg.index) + " (the later plant's COD)", "medium"); }
+    }
+  }
 
   // ---- salient-features table (highest priority: explicit label → value)
   {

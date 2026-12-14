@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=37";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=38";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;
@@ -106,6 +106,7 @@ export function peakPremium(d, s, peakRate) {
 export function model(d, s, mod = {}) {
   const mw = num(d.mw), cost0 = num(d.costCr), E0 = num(d.energyGWh);
   if (!mw || !cost0 || !E0) return null;
+  if (dataIssues(d).length) return null; // impossible inputs give meaningless IRR/DSCR
   const notes = [];
   const debtPct = (num(d.debtPct) ?? s.defaultDebtPct) / 100;
   const rate = ((num(d.interestPct) ?? s.defaultInterestPct) + (mod.interestAdd || 0)) / 100;
@@ -353,6 +354,24 @@ export function knockouts(d, s, dv, fin) {
 // ---------------------------------------------------------------- evidence penalties
 const SEV_PENALTY = { high: 8, medium: 4 };
 
+// Inputs that cannot all be true together, usually because figures for a whole company (several plants)
+// were mixed with one plant's capacity, or a unit was misread.
+export function dataIssues(d) {
+  const out = [];
+  const mw = num(d.mw), E = num(d.energyGWh), dry = num(d.dryGWh), cost = num(d.costCr);
+  if (mw && E) {
+    const plf = (E * 1000) / (mw * 8760) * 100;
+    if (plf > 95) out.push(`Annual energy of ${E} GWh is more than ${mw} MW can produce (plant load factor ${Math.round(plf)}%). The energy and the capacity probably describe different things — e.g. a company's total across several plants vs one plant — or a unit was misread. Correct one of them.`);
+    else if (plf < 15) out.push(`Annual energy of ${E} GWh is very low for ${mw} MW (plant load factor ${Math.round(plf)}%). Check both figures.`);
+  }
+  if (E && dry && dry > E) out.push(`Dry-season energy (${dry} GWh) is larger than total energy (${E} GWh).`);
+  if (mw && cost) {
+    const perMW = cost / mw;
+    if (perMW > 60 || perMW < 5) out.push(`Cost of Rs ${cost} crore for ${mw} MW is Rs ${perMW.toFixed(1)} crore per MW, outside any plausible range (Rs 10–40 crore). Check the cost and the capacity.`);
+  }
+  return out;
+}
+
 export function analyse(d, settingsIn, evidence = []) {
   const s = mergeSettings(settingsIn);
   const dv = derive(d, s);
@@ -404,7 +423,7 @@ export function analyse(d, settingsIn, evidence = []) {
     return { ...sc, equityIRR: r1(m.equityIRR), investorIRR: r1(m.investorIRR), minDSCR: r2(m.minDSCR), avgDSCR: r2(m.avgDSCR), payback: r1(m.payback) };
   }) : [];
   return {
-    settings: s, derived: dv, fin: finWithEntry, metrics, pillars, composite, baseScore: base === null ? null : Math.round(base), drag, completeness, knockouts: ko, verdict,
+    settings: s, derived: dv, fin: finWithEntry, dataIssues: dataIssues(d), metrics, pillars, composite, baseScore: base === null ? null : Math.round(base), drag, completeness, knockouts: ko, verdict,
     strengths, redFlags, watch, scenarios,
     assumptions: [...dv.assumptions, ...(fin ? fin.notes : ["Financial model needs capacity, annual energy and project cost."])],
   };

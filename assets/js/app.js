@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=37";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=37";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=37";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js?v=37";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=37";
-import { buildReport } from "./report.js?v=37";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=37";
-import { findInSebon, ipoFields } from "./ipo.js?v=37";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=38";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=38";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=38";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js?v=38";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=38";
+import { buildReport } from "./report.js?v=38";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=38";
+import { findInSebon, ipoFields } from "./ipo.js?v=38";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -540,6 +540,7 @@ function renderResults() {
         <div><span class="verdict ${a.verdict.tone}">${esc(a.verdict.label)}</span>
         <div class="muted small" style="margin-top:4px">Investable from <b>${s.investableCutoff}</b> · data completeness ${a.completeness}%${a.completeness < s.minCompleteness ? ` (needs ${s.minCompleteness}%)` : ""}${a.drag ? ` · pillar average ${a.baseScore}, red-flag drag −${a.drag}` : ""}</div></div></div>
       ${scoreTrack(a.composite, s)}
+      ${a.dataIssues?.length ? `<div class="ko"><strong>Check these figures — they cannot all be right:</strong><ul>${a.dataIssues.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
       ${a.knockouts.length ? `<div class="ko"><strong>Knock-out${a.knockouts.length > 1 ? "s" : ""} — not investable whatever the score:</strong><ul>${a.knockouts.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
       <h3>Score by pillar</h3>${pillarBars(a.pillars, s.investableCutoff)}
       <div class="lists">
@@ -549,7 +550,8 @@ function renderResults() {
       ${a.watch.length ? `<div class="list watch"><h3>${ICON.watch} Watch points (${a.watch.length})</h3><ul>${listHtml(a.watch, "watch")}</ul></div>` : ""}`;
   } else if (resultTab === "financials") {
     const fin = a.fin;
-    if (!fin) body = `<p class="muted">The model needs installed capacity, annual energy and project cost.</p>`;
+    if (!fin && a.dataIssues?.length) body = `<div class="list flags"><h3>${ICON.flag} The figures don't fit together</h3><ul>${a.dataIssues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div><p class="muted">The financial model is switched off until this is corrected, because IRR and DSCR would be meaningless.</p>`;
+    else if (!fin) body = `<p class="muted">The model needs installed capacity, annual energy and project cost.</p>`;
     else {
       const mwv = Number(d.mw) || null;
       const tiles = [
