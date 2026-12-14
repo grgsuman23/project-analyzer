@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=44";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=45";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -316,6 +316,9 @@ export function extractFields(rawText, source = "document") {
     const m = ms.find((x) => x[1].includes(".")) || ms[0];
     if (m) set("energyGWh", toGWh(m[1], m[2]), snippetAt(text, m.index), "medium");
   }
+  // "520.20 GWh (Dry- 100.27 GWh, Wet- 419.93 GWh)"
+  const dd = text.match(/\bDry\s*[-–:=]\s*([\d,]+(?:\.\d+)?)\s*(GWh|MWh|MU)\b/);
+  if (dd) set("dryGWh", parseFloat(dd[1].replace(/,/g, "")) / (/mwh/i.test(dd[2]) ? 1000 : 1), snippetAt(text, dd.index), "high");
   h = after(text, /dry[\s-]+(season\s+)?(energy|generation|output)/i, new RegExp(GWH, "i"), 80);
   if (h) set("dryGWh", toGWh(h.match[1], h.match[2]), h.snippet, "high");
   if (!out.dryGWh) {

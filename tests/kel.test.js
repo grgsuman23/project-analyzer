@@ -131,3 +131,10 @@ test("figures from a different plant of the same company are not mixed in (Sahas
   assert.equal(m.costCr.value, 1479.2);
   assert.equal(m.company.value, "Sahas Urja Limited");
 });
+
+test("'Dry- 100.27 GWh, Wet- 419.93 GWh'", async () => {
+  const { extractFields } = await import("../assets/js/extract.js");
+  const f = extractFields("Power and Energy Generation Mean annual energy per year 520.20 GWh (Dry- 100.27 GWh, Wet- 419.93 GWh)", "site");
+  assert.equal(f.energyGWh.value, 520.2);
+  assert.equal(f.dryGWh.value, 100.27);
+});
