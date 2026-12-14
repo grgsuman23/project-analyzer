@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=43";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=43";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=43";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js?v=43";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=43";
-import { buildReport } from "./report.js?v=43";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=43";
-import { findInSebon, ipoFields } from "./ipo.js?v=43";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=44";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=44";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=44";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=44";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=44";
+import { buildReport } from "./report.js?v=44";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=44";
+import { findInSebon, ipoFields } from "./ipo.js?v=44";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -62,7 +62,7 @@ function blankProject() { return { id: uid(), manual: {}, docs: [], evidenceStat
 const persistDraft = debounce(() => save("ha.draft", project), 400);
 
 // ------------------------------------------------------------------ data merging
-function extracted() { return mergeExtractions(project.docs.filter((d) => d.fields).map((d) => d.fields)); }
+function extracted() { return mergeFocused(project.docs.filter((d) => d.fields).map((d) => d.fields), project.manual?.mw); }
 function effectiveData() {
   const ex = extracted();
   const d = { faceValue: settings.faceValue, type: "ROR" };

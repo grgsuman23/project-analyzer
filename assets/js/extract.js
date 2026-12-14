@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=43";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=44";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -631,3 +631,24 @@ export function searchLinks(name, company) {
     { label: "Floods / disputes / delays", url: `https://www.google.com/search?q=${q(`"${n}" (flood OR damaged OR obstruction OR delay OR "cost overrun")`)}` },
   ];
 }
+
+// A company's documents often describe several plants (an operating one and a pipeline project, or each plant
+// separately). Settle the capacity first, then ignore plant-level figures from any document whose own capacity
+// is for a different plant, so the energy of a 341 MW project is never paired with an 86 MW plant.
+const PLANT_FIELDS = ["energyGWh", "dryGWh", "costCr", "grossHead", "netHead", "headraceKm", "headraceType", "penstockKm", "txLineKm", "txProgressPct",
+  "designDischarge", "rcod", "rcodOriginal", "codDate", "progressPct", "peakingHours", "type", "stage", "substation", "substationStatus", "debtPct",
+  "name", "river", "district", "ppaDate", "genLicenceDate", "genLicenceExpiry", "epcContractor", "actualGWh"];
+export function mergeFocused(list, manualMW) {
+  const first = mergeExtractions(list);
+  const focal = Number(manualMW) || first.mw?.value;
+  if (!focal) return first;
+  const kept = list.map((ex) => {
+    const m = ex.mw;
+    if (!m || m.confidence === "low" || Math.abs(m.value - focal) / focal <= 0.1) return ex;
+    const out = { ...ex };
+    for (const k of PLANT_FIELDS) delete out[k];
+    return out;
+  });
+  return mergeExtractions(kept);
+}
+

@@ -119,3 +119,15 @@ test("Habitat Power: unitless energy rows on the site; split money and 'debt - t
   assert.equal(care.costCr.value, 245);
   assert.equal(care.debtPct.value, 69);
 });
+
+test("figures from a different plant of the same company are not mixed in (Sahas Urja: 86 MW vs 341 MW)", async () => {
+  const { mergeFocused } = await import("../assets/js/extract.js");
+  const solu = { mw: { value: 86, confidence: "high", w: 0 }, energyGWh: { value: 520.2, confidence: "medium", w: 0 }, dryGWh: { value: 100.27, confidence: "medium", w: 0 } };
+  const budhi = { mw: { value: 341, confidence: "high", w: 0 }, energyGWh: { value: 1867.77, confidence: "high", w: 0 }, costCr: { value: 7000, confidence: "high", w: 0 } };
+  const icra = { mw: { value: 86, confidence: "high", w: 2 }, company: { value: "Sahas Urja Limited", confidence: "high", w: 2 }, costCr: { value: 1479.2, confidence: "high", w: 2 } };
+  const m = mergeFocused([solu, budhi, icra]);
+  assert.equal(m.mw.value, 86);
+  assert.equal(m.energyGWh.value, 520.2);
+  assert.equal(m.costCr.value, 1479.2);
+  assert.equal(m.company.value, "Sahas Urja Limited");
+});
