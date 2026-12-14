@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=46";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=47";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -645,7 +645,14 @@ const PLANT_FIELDS = ["energyGWh", "dryGWh", "costCr", "grossHead", "netHead", "
   "name", "river", "district", "ppaDate", "genLicenceDate", "genLicenceExpiry", "epcContractor", "actualGWh"];
 export function mergeFocused(list, manualMW) {
   const first = mergeExtractions(list);
-  const focal = Number(manualMW) || first.mw?.value;
+  // which plant? 1) what you typed; 2) a rating rationale's figure; 3) the capacity most documents agree on
+  const rank = { high: 3, medium: 2, low: 1 };
+  const rated = list.map((ex) => ex.mw).filter((m) => m && m.w >= 2 && rank[m.confidence] >= 2).sort((a, b) => rank[b.confidence] - rank[a.confidence]);
+  const support = {};
+  for (const ex of list) if (ex.mw) { const k = ex.mw.value; support[k] = (support[k] || 0) + rank[ex.mw.confidence]; }
+  const mostSupported = Object.entries(support).sort((a, b) => b[1] - a[1])[0];
+  const winner = first.mw?.value;
+  const focal = Number(manualMW) || rated[0]?.value || (mostSupported && mostSupported[1] > (support[winner] || 0) ? Number(mostSupported[0]) : winner);
   if (!focal) return first;
   const kept = list.map((ex) => {
     const m = ex.mw;
@@ -654,6 +661,11 @@ export function mergeFocused(list, manualMW) {
     for (const k of PLANT_FIELDS) delete out[k];
     return out;
   });
-  return mergeExtractions(kept);
+  const merged = mergeExtractions(kept);
+  if (merged.mw && merged.mw.value !== focal) {
+    const src = list.map((ex) => ex.mw).find((m) => m && m.value === focal);
+    if (src) merged.mw = src;
+  }
+  return merged;
 }
 

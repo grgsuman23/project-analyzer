@@ -144,3 +144,24 @@ test("a pipeline project in an 'operational aspects' sentence is not promoter op
   const f = extractFields("The ratings also continue to factor in the company's experienced promoters and key management personnel, which cushions the project's operational and maintenance aspects, as well as the constructional aspects for the 341 MW Budhi Gandaki project.", "ICRA");
   assert.equal(f.promoterMW, undefined);
 });
+
+test("without a rating rationale, the plant most documents describe is chosen", async () => {
+  const { mergeFocused } = await import("../assets/js/extract.js");
+  const docs = [
+    { mw: { value: 341, confidence: "high", w: 0 }, energyGWh: { value: 1867.77, confidence: "high", w: 0 } }, // home page leads with the pipeline project
+    { mw: { value: 86, confidence: "medium", w: 0 } }, { mw: { value: 86, confidence: "medium", w: 0 } },
+    { mw: { value: 341, confidence: "high", w: 1 } },
+    { mw: { value: 86, confidence: "high", w: 0 }, energyGWh: { value: 520.2, confidence: "medium", w: 0 } },
+    { mw: { value: 86, confidence: "low", w: 1 } }, { mw: { value: 86, confidence: "low", w: 1 } },
+  ];
+  const m = mergeFocused(docs);
+  assert.equal(m.mw.value, 86);
+  assert.equal(m.energyGWh.value, 520.2);
+});
+
+test("plant choice: a tie in support keeps the best-ranked figure (Sasha: template 25 MW vs ICRA 30 MW)", async () => {
+  const { mergeFocused } = await import("../assets/js/extract.js");
+  const m = mergeFocused([{ mw: { value: 25, confidence: "low", w: -1 } }, { mw: { value: 30, confidence: "low", w: 2 }, costCr: { value: 673.1, confidence: "high", w: 2 } }]);
+  assert.equal(m.mw.value, 30);
+  assert.equal(m.costCr.value, 673.1);
+});
