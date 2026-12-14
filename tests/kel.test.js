@@ -138,3 +138,9 @@ test("'Dry- 100.27 GWh, Wet- 419.93 GWh'", async () => {
   assert.equal(f.energyGWh.value, 520.2);
   assert.equal(f.dryGWh.value, 100.27);
 });
+
+test("a pipeline project in an 'operational aspects' sentence is not promoter operating MW", async () => {
+  const { extractFields } = await import("../assets/js/extract.js");
+  const f = extractFields("The ratings also continue to factor in the company's experienced promoters and key management personnel, which cushions the project's operational and maintenance aspects, as well as the constructional aspects for the 341 MW Budhi Gandaki project.", "ICRA");
+  assert.equal(f.promoterMW, undefined);
+});

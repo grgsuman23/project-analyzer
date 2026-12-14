@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=45";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=46";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -527,7 +527,9 @@ export function extractFields(rawText, source = "document") {
   // promoter group & track record
   mm = text.match(/(?:[Rr]elated|[Pp]romoter|[Pp]arent)\s+[Gg]roup\s*:?\s*\n?\s*([A-Z][A-Za-z&.\- ]{1,40}?(?:GROUP|Group))\b/);
   if (mm) set("promoterGroup", mm[1].trim(), snippetAt(text, mm.index), "medium");
-  mm = text.match(/(?:the\s+)?(?:completed|operating|operational|commissioned)\s+((?:[^.]|\.(?=\d)){0,260}?)\.(?:\s|$)/i);
+  // "has completed X (10 MW) and Y (5 MW)", "operating 3 projects (…)" — not "operational and maintenance aspects … for the 341 MW project"
+  mm = text.match(/(?:the\s+)?(?:completed|operating|commissioned)\s+((?:[^.]|\.(?=\d)){0,260}?)\.(?:\s|$)/i);
+  if (mm && /construction(?:al)?|under\s+development|proposed|upcoming|pipeline|planned|aspects|survey/i.test(mm[1])) mm = null;
   if (mm) {
     const clause = mm[1].split(/\s+and\s+the\s+[\d.,]+\s*MW/i)[0];
     const own = out.mw && out.mw.confidence !== "low" ? out.mw.value : null;
