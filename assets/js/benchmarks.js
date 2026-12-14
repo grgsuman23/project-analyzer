@@ -79,7 +79,8 @@ export const CURVES = {
     Storage: [[20, 100], [25, 80], [30, 60], [36, 35], [45, 10]],
   },
   plf: [[40, 10], [50, 40], [57, 70], [62, 90], [70, 85], [77, 50], [85, 20]],
-  dryShare: { ROR: [[15, 15], [22, 40], [28, 65], [33, 85], [40, 100]], PROR: [[20, 20], [27, 50], [32, 75], [38, 95]], Storage: [[30, 30], [40, 70], [50, 100]] },
+  // a dry-energy mix counts as a strength (score ≥ 75) only above 33%
+  dryShare: { ROR: [[15, 15], [22, 35], [28, 55], [33, 74], [33.3, 75], [38, 88], [42, 100]], PROR: [[20, 20], [27, 45], [33, 74], [33.3, 75], [38, 92], [42, 100]], Storage: [[30, 30], [33, 60], [40, 75], [50, 100]] },
   revenueYield: [[9, 10], [11, 40], [13, 65], [15, 85], [17, 100]],
   debtPct: [[60, 95], [70, 85], [75, 65], [80, 35], [85, 10]],
   interestPct: [[7, 95], [9, 80], [11, 55], [13, 30], [15, 10]],
@@ -154,6 +155,7 @@ export const DEFAULT_SETTINGS = {
   flagDragMedium: 1,
   flagDragCap: 12,
   minDrySharePct: 30,
+  dryShareGoodPct: 33, // strength only above this
   geo: DEFAULT_GEO,
   pillarWeights: Object.fromEntries(PILLARS.map((p) => [p.id, p.weight])),
 };

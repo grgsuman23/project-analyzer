@@ -94,3 +94,12 @@ test("an original RCOD that has passed (extension only applied for) counts as th
   assert.ok(a.knockouts.some((k) => /Required COD has passed/.test(k)));
   assert.ok(a.derived.licenceYearsAtCOD < 21 && a.derived.licenceYearsAtCOD > 18, "licence life counted from today, not from the missed RCOD");
 });
+
+test("dry-energy mix is a strength only above 33%", async () => {
+  const { analyse } = await import("../assets/js/engine.js");
+  const base = { mw: 10, type: "ROR", energyGWh: 60, costCr: 220, ppaStatus: "signed", stage: "construction" };
+  const st = (dry) => analyse({ ...base, dryGWh: dry }).strengths.some((x) => /Dry-season share/.test(x.label));
+  assert.equal(st(19.8), false); // 33%
+  assert.equal(st(18), false);   // 30%
+  assert.equal(st(20.4), true);  // 34%
+});

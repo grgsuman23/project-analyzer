@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=42";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=42";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=42";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js?v=42";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=42";
-import { buildReport } from "./report.js?v=42";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=42";
-import { findInSebon, ipoFields } from "./ipo.js?v=42";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=43";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=43";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=43";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise } from "./extract.js?v=43";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=43";
+import { buildReport } from "./report.js?v=43";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=43";
+import { findInSebon, ipoFields } from "./ipo.js?v=43";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -711,7 +711,7 @@ function renderMethod() {
       ${num("energyHaircutPct", "Energy haircut %")}${num("defaultDryShare", "Dry share if unknown %")}${num("omPct", "O&M % of cost")}${num("omEscalationPct", "O&M escalation %/yr")}${num("insurancePct", "Insurance % of cost")}
       ${num("taxRatePct", "Income tax %")}${num("taxHolidayFull", "Full tax holiday (yrs)", 1)}${num("taxHolidayHalf", "50% tax holiday (yrs)", 1)}
       ${num("royaltyCapEarly", "Capacity royalty Rs/kW (early)")}${num("royaltyEnergyEarlyPct", "Energy royalty % (early)")}${num("royaltyStepYear", "Royalty step-up after year", 1)}${num("royaltyCapLate", "Capacity royalty Rs/kW (later)")}${num("royaltyEnergyLatePct", "Energy royalty % (later)")}
-      ${num("dryDays", "Dry-season days (peak premium)", 1)}${num("minDrySharePct", "Minimum dry-energy share %")}${num("constructionYears", "Construction years (equity phasing)", 1)}${num("flagDragHigh", "Drag per serious red flag")}${num("flagDragMedium", "Drag per other red flag")}${num("flagDragCap", "Maximum red-flag drag")}
+      ${num("dryDays", "Dry-season days (peak premium)", 1)}${num("minDrySharePct", "Minimum dry-energy share %")}${num("dryShareGoodPct", "Dry share counted as a strength above %")}${num("constructionYears", "Construction years (equity phasing)", 1)}${num("flagDragHigh", "Drag per serious red flag")}${num("flagDragMedium", "Drag per other red flag")}${num("flagDragCap", "Maximum red-flag drag")}
       ${num("defaultDebtPct", "Debt % if unknown")}${num("defaultInterestPct", "Interest % if unknown")}${num("defaultTenorYrs", "Loan tenor if unknown (yrs)", 1)}${num("licenceTermYrs", "Generation licence term (yrs)", 1)}${num("modelYearsCap", "Max model years", 1)}${num("lockInYears", "Promoter lock-in after IPO (yrs)", 1)}${num("faceValue", "Face value Rs")}</article>
     <article class="card"><h2>Geographic risk lists</h2><p class="small muted">Comma-separated district names. Edit as new events happen.</p>
       ${[["highHazard", "Recent flood / GLOF damage to hydropower"], ["mountain", "Mountain districts (moderate hazard)"], ["remote", "Remote / logistics-constrained"]].map(([k, l]) => `<label class="small" for="g-${k}"><b>${l}</b></label><textarea id="g-${k}" data-geo="${k}" rows="3">${esc(s.geo[k].join(", "))}</textarea>`).join("")}</article>
