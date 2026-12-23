@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=50";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=50";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=50";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=50";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=50";
-import { buildReport } from "./report.js?v=50";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=50";
-import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=50";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=51";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=51";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=51";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=51";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=51";
+import { buildReport } from "./report.js?v=51";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=51";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=51";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -319,6 +319,7 @@ async function checkAi() {
   $("#btn-group").disabled = !backendInfo.ok;
   $("#btn-ipo").disabled = !backendInfo.ok;
   renderSources();
+  refreshIpo();
 }
 
 // ------------------------------------------------------------------ credit ratings & group companies
@@ -419,13 +420,28 @@ function ipoNames() {
   return out;
 }
 
+// Re-check the IPO status when it was never checked, the company names changed since (a rating rationale often
+// brings the registered name later), or the last check is over 3 days old (SEBON updates its lists every few weeks).
+// A company already listed on NEPSE is not re-checked.
+function ipoNeedsCheck() {
+  if (!backendInfo.ok) return false;
+  const key = ipoNames().join("|");
+  if (!key) return false;
+  const doc = project.docs.find((x) => x.kind === "ipo");
+  if (!doc) return true;
+  if (doc.status === "loading" || doc.fields?.ipoStatus?.value === "listed") return false;
+  if (doc.status === "error" || doc.checkedNames !== key) return true;
+  return !(Date.now() - Date.parse(doc.checkedAt || 0) < 3 * 864e5);
+}
+async function refreshIpo() { if (ipoNeedsCheck()) await lookupIpo(); }
+
 async function lookupIpo() {
   const proj = project;
   const names = ipoNames();
   if (!names.length) return toast("Enter the company name first.");
   project.ipoChecked = names.join("|");
   project.docs = project.docs.filter((x) => x.kind !== "ipo");
-  const doc = { id: uid(), name: "IPO status (NEPSE · SEBON)", kind: "ipo", status: "loading", progress: "checking NEPSE listing…" };
+  const doc = { id: uid(), name: "IPO status (NEPSE · SEBON)", kind: "ipo", status: "loading", progress: "checking NEPSE listing…", checkedAt: new Date().toISOString(), checkedNames: names.join("|") };
   project.docs.push(doc); renderSources();
   try {
     const j = await apiGet({ action: "ipo", q: names.join("|") });
@@ -463,10 +479,7 @@ async function autoLookups() {
   const d2 = effectiveData();
   const names = String(d2.groupCompanies || "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean).join("|");
   if (names && project.groupChecked !== names) await lookupGroup();
-  // re-check when the names change (a rating rationale often brings the registered name later), unless already listed
-  const ipoDoc = project.docs.find((x) => x.kind === "ipo");
-  const ipoKey = ipoNames().join("|");
-  if (ipoKey && project.ipoChecked !== ipoKey && ipoDoc?.fields?.ipoStatus?.value !== "listed") await lookupIpo();
+  if (ipoNeedsCheck()) await lookupIpo();
 }
 
 async function research() {
@@ -652,6 +665,7 @@ function openRecord(rec) {
   project = { id: rec.id, manual: rec.manual || {}, docs: rec.docs || [], evidenceState: rec.evidenceState || {} };
   docText.clear(); pdfBytes.clear();
   persistDraft(); switchView("analyse"); afterSourcesChange();
+  refreshIpo();
 }
 const selected = new Set();
 function renderLibrary() {
