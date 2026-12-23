@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=52";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=52";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=52";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=52";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=52";
-import { buildReport } from "./report.js?v=52";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=52";
-import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=52";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=53";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=53";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=53";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=53";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=53";
+import { buildReport } from "./report.js?v=53";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=53";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=53";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -132,6 +132,7 @@ function renderSources() {
     const actions = [
       d.scanned ? `<button class="btn small" data-ocr="${d.id}" data-tip="Reads scanned pages with OCR in your browser; slow">Run OCR</button>` : "",
       aiEnabled && docText.has(d.id) && d.kind !== "ai" ? `<button class="btn small" data-ai="${d.id}">AI read</button>` : "",
+      (d.url || docText.has(d.id)) && ["html", "pdf", "text"].includes(d.kind) && d.status !== "loading" ? `<button class="btn small" data-reread="${d.id}" aria-label="Re-read source" data-tip="Read this source again with the latest extraction rules">↻</button>` : "",
       `<button class="btn small" data-remove="${d.id}" aria-label="Remove source">✕</button>`,
     ].join("");
     const groupTable = d.groupRows ? `<div class="table-wrap" style="margin-top:6px"><table><thead><tr><th>Company</th><th class="num">EPS</th><th class="num">Book value</th><th class="num">P/E</th><th class="num">Last dividend</th></tr></thead><tbody>${d.groupRows.map((r) => r.found ? `<tr><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.symbol)}</a> <span class="muted">${esc(r.name)}</span></td><td class="num" style="${r.eps < 0 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.eps, 2)}</td><td class="num" style="${r.bookValue < 100 ? "color:var(--crit);font-weight:700" : ""}">${f1(r.bookValue, 1)}</td><td class="num">${f1(r.pe, 1)}</td><td class="num">${r.dividendPct !== null && r.dividendPct !== undefined ? f1(r.dividendPct, 1) + "% " + esc((r.dividendFY || "").replace("FY:", "")) : "—"}</td></tr>` : `<tr><td colspan="5" class="muted">${esc(r.query)}: ${r.notTrading ? "not trading yet (IPO pending)" : "not listed / not found"}</td></tr>`).join("")}</tbody></table></div>` : "";
@@ -163,6 +164,7 @@ function addDocFromText(doc, text) {
   const host = doc.url ? new URL(doc.url).hostname : "";
   doc.weight = /careratingsnepal|icranepal|infomericsnepal/i.test(host) || /rating\s+rationale|press\s+release/i.test(doc.name || "") ? 2 : doc.kind === "pdf" ? 1 : 0;
   // Unfinished website templates ("Location [Rural Municipality], [District]") – keep their figures only as weak hints
+  delete doc.template;
   const ph = clean.match(/\[(?:rural\s+municipality|municipality|district|province|location|company(?:\s+name)?|project(?:\s+name)?|name|address|city|phone|email|year|date|x+)\]|lorem\s+ipsum/gi) || [];
   if (ph.length) {
     doc.template = ph.slice(0, 3).join(", ");
@@ -256,6 +258,34 @@ async function fetchUrl(url, depth = 0) {
   afterSourcesChange();
   if (depth === 0 && doc.status === "ok" && doc.links?.length) await crawlSite(doc);
   if (depth === 0 && project === proj) await autoLookups();
+}
+
+// Read a saved source again with the current extraction rules (saved analyses keep what was read when the source was
+// added; fixes to the rules only reach them this way). Uses the text in memory, else fetches the link again.
+async function rereadDoc(docId) {
+  const doc = project.docs.find((d) => d.id === docId);
+  if (!doc) return;
+  const proj = project;
+  try {
+    if (docText.has(docId)) { addDocFromText(doc, docText.get(docId)); return afterSourcesChange(); }
+    if (!doc.url) return toast("Upload the file again to re-read it.");
+    doc.status = "loading"; doc.progress = "re-reading…"; renderSources();
+    const j = await apiGet({ action: "fetch", url: doc.url });
+    if (project !== proj) return;
+    if (j.kind === "pdf") {
+      const bytes = Uint8Array.from(atob(j.base64), (c) => c.charCodeAt(0));
+      pdfBytes.set(doc.id, bytes);
+      addDocFromText(doc, await pdfToText(bytes, doc));
+    } else addDocFromText(doc, j.text);
+    doc.progress = "";
+  } catch (e) { doc.status = "error"; doc.error = e.message; }
+  if (project === proj) afterSourcesChange();
+}
+async function rereadAll() {
+  const ids = project.docs.filter((d) => (d.url || docText.has(d.id)) && ["html", "pdf", "text"].includes(d.kind)).map((d) => d.id);
+  if (!ids.length) return toast("No saved sources with a link to re-read.");
+  for (const id of ids) await rereadDoc(id);
+  toast(`${ids.length} source(s) re-read with the current rules.`);
 }
 
 async function runOcr(docId) {
@@ -786,8 +816,10 @@ function bind() {
   $("#btn-ratings").addEventListener("click", async () => { await lookupRatings(); await autoLookups(); });
   $("#btn-group").addEventListener("click", lookupGroup);
   $("#btn-ipo").addEventListener("click", lookupIpo);
+  $("#btn-reread").addEventListener("click", rereadAll);
   $("#source-list").addEventListener("click", (e) => {
     const t = e.target.closest("button"); if (!t) return;
+    if (t.dataset.reread) rereadDoc(t.dataset.reread);
     if (t.dataset.remove) { project.docs = project.docs.filter((d) => d.id !== t.dataset.remove); docText.delete(t.dataset.remove); afterSourcesChange(); }
     if (t.dataset.fetch) fetchUrl(t.dataset.fetch);
     if (t.dataset.ocr) runOcr(t.dataset.ocr);
