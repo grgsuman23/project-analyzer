@@ -47,3 +47,43 @@ test("pipeline hit records the SEBON stage and application date", () => {
   assert.equal(f.ipoStage.value, "4");
   assert.match(f.ipoAppliedDate.value, /^2024-12-2\d$/); // 2081/09/07 BS ≈ 22 Dec 2024
 });
+
+// SEBON stage-wise list, 2083/09/07 (22 Dec 2026) — row layout as pdf.js reads it
+const PIPE2 = `Stage 1: IPO Application Received (80 applications)
+72   Hotel Siraichuli
+Limited (For General
+Public)
+Hotels and
+Tourism
+Par   1,500,000   150,000,000   Nabil Investment
+Banking Limited
+2083/06/07   —   —   Application along with
+Compliance Report
+Obtained   142.45   Not Applicable
+73   Sasha Engineering
+Hydropower Limited
+(For Local and
+General Public)
+Hydropower   Par   3,100,000   310,000,000   NIMB Ace Capital
+Limited
+2083/06/07   —   —   Application along with
+Compliance Report
+Obtained   203.94   —
+74   Peace Energy
+Company Limited
+(For Local and
+General Public)
+Hydropower   Par`;
+
+test("finds a company listed under a longer registered name (Sasha Hydropower -> Sasha Engineering Hydropower)", () => {
+  for (const n of ["Sasha Engineering Hydropower Limited", "Sasha Hydropower Pvt. Ltd.", "Sasha Hydro Power", "Sasha Engineering Hydropower Ltd. (SEHL)"]) {
+    const r = findInSebon(PIPE2, n, "pipeline");
+    assert.ok(r, n);
+    assert.equal(r.stage.n, 1, n);
+    assert.match(r.snippet, /^Sasha Engineering/, n);
+    assert.equal(r.date, "2083/06/07", n);
+  }
+  // a different company sharing only a word is not matched
+  assert.equal(findInSebon(PIPE2, "Peace Hydropower Limited", "pipeline"), null);
+  assert.equal(findInSebon(PIPE2, "Siraichuli Hydropower Limited", "pipeline"), null);
+});

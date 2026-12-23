@@ -1,4 +1,4 @@
-import { IPO_STAGES } from "./benchmarks.js?v=49";
+import { IPO_STAGES } from "./benchmarks.js?v=50";
 
 // IPO status: listed on NEPSE (via Merolagani's listed-company list) or found in SEBON's
 // IPO application (pipeline) / approved lists, which SEBON publishes as PDFs.
@@ -8,7 +8,9 @@ const HYDRO = /^(hydropower|hydroelectric|hydroelectricity|jalvidyut|hydel)$/;
 
 export function coreWords(name) {
   const out = [];
-  for (let w of String(name || "").toLowerCase().replace(/\./g, "").split(/[^a-z0-9]+/)) {
+  const clean = String(name || "").replace(/\(\s*[A-Z]{2,7}\s*\)/g, " ") // "(SEHL)" abbreviations
+    .toLowerCase().replace(/\./g, "").replace(/\bhydro[\s-]+power\b/g, "hydropower");
+  for (let w of clean.split(/[^a-z0-9]+/)) {
     if (!w) continue;
     if (HYDRO.test(w)) w = "hydro";
     if (LEGAL.test(w) || out.includes(w)) continue;
@@ -18,22 +20,43 @@ export function coreWords(name) {
 }
 
 function normText(text) {
-  return " " + String(text || "").toLowerCase().replace(/\./g, "").split(/[^a-z0-9/:]+/)
+  return " " + String(text || "").toLowerCase().replace(/\./g, "").replace(/\bhydro[\s-]+power\b/g, "hydropower").split(/[^a-z0-9/:]+/)
     .map((w) => (HYDRO.test(w) ? "hydro" : w)).filter(Boolean).join(" ") + " ";
+}
+
+const isSerial = (t) => !t || /^\d{1,3}$/.test(t);
+const NAME_END = /^(limited|ltd|pvt|private|for|par|premium)$/;
+
+// Where a company's row starts in the normalised text, or -1. Exact phrase first; failing that, a row whose name starts
+// with the same word and contains every core word in order with at most two extra words
+// ("Sasha Hydropower" -> "Sasha Engineering Hydropower Limited").
+function rowStart(norm, words) {
+  const phrase = " " + words.join(" ") + " ";
+  for (let i = norm.indexOf(phrase); i >= 0; i = norm.indexOf(phrase, i + 1)) {
+    if (isSerial(norm.slice(0, i).trimEnd().split(" ").pop())) return i;
+  }
+  const toks = norm.trim().split(" ");
+  let pos = 1, best = -1, bestExtra = 3;
+  const offs = toks.map((t) => { const o = pos; pos += t.length + 1; return o; });
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i] !== words[0] || !isSerial(toks[i - 1])) continue;
+    const name = [];
+    for (let k = i; k < Math.min(toks.length, i + 10) && !NAME_END.test(toks[k]); k++) if (!LEGAL.test(toks[k])) name.push(toks[k]);
+    let j = 0;
+    for (const t of name) if (t === words[j]) j++;
+    const extra = name.length - words.length;
+    if (j === words.length && extra <= 2 && extra < bestExtra) { best = offs[i] - 1; bestExtra = extra; }
+  }
+  return best;
 }
 
 /** Find a company in the text of a SEBON IPO PDF. kind: "pipeline" | "approved". */
 export function findInSebon(text, name, kind) {
   const words = coreWords(name);
   if (words.length < 2) return null; // too vague to search safely
-  const phrase = " " + words.join(" ") + " ";
   const norm = normText(text);
   // the name must start a row: the token before it is the serial number (rejects "Mewa Khola" inside "United Mewa Khola")
-  let at = -1;
-  for (let i = norm.indexOf(phrase); i >= 0; i = norm.indexOf(phrase, i + 1)) {
-    const prev = norm.slice(0, i).trimEnd().split(" ").pop();
-    if (!prev || /^\d{1,3}$/.test(prev)) { at = i; break; }
-  }
+  const at = rowStart(norm, words);
   if (at < 0) return null;
   // map back to the original text for a readable snippet: find the first distinctive word near the same relative spot
   const flat = String(text).replace(/\s+/g, " ");

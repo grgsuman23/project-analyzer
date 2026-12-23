@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=49";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=49";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=49";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=49";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=49";
-import { buildReport } from "./report.js?v=49";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=49";
-import { findInSebon, ipoFields } from "./ipo.js?v=49";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=50";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=50";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=50";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=50";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=50";
+import { buildReport } from "./report.js?v=50";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=50";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=50";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -408,16 +408,27 @@ async function sebonPdfText(url) {
   return pdfToText(bytes, {});
 }
 
-async function lookupIpo() {
+// Every company / project name the sources give (the website may say "Sasha Hydropower" while the rating
+// rationale and SEBON say "Sasha Engineering Hydropower Limited"): the chosen company name first.
+function ipoNames() {
   const d = effectiveData();
+  const raw = [d.company, ...project.docs.filter((x) => x.kind !== "ipo" && x.fields?.company?.value && x.weight !== -1).map((x) => x.fields.company.value),
+    ...project.docs.filter((x) => x.kind !== "ipo" && x.weight === -1 && x.fields?.company?.value).map((x) => x.fields.company.value), d.name];
+  const seen = new Set(), out = [];
+  for (const n of raw) { const k = coreWords(n).join(" "); if (n && k && !seen.has(k)) { seen.add(k); out.push(String(n).trim()); } }
+  return out;
+}
+
+async function lookupIpo() {
   const proj = project;
-  const name = d.company || d.name;
-  if (!name) return toast("Enter the company name first.");
-  project.ipoChecked = true;
+  const names = ipoNames();
+  if (!names.length) return toast("Enter the company name first.");
+  project.ipoChecked = names.join("|");
+  project.docs = project.docs.filter((x) => x.kind !== "ipo");
   const doc = { id: uid(), name: "IPO status (NEPSE · SEBON)", kind: "ipo", status: "loading", progress: "checking NEPSE listing…" };
   project.docs.push(doc); renderSources();
   try {
-    const j = await apiGet({ action: "ipo", q: [d.company, d.name].filter(Boolean).join("|") });
+    const j = await apiGet({ action: "ipo", q: names.join("|") });
     if (project !== proj) return;
     const res = { listed: j.listed || null };
     doc.links = [];
@@ -432,7 +443,7 @@ async function lookupIpo() {
         const text = await sebonPdfText(item.url);
         if (project !== proj) return;
         let hit = null;
-        for (const n of [d.company || d.name]) { hit = findInSebon(text, n, kind); if (hit) break; }
+        for (const n of names) { hit = findInSebon(text, n, kind); if (hit) break; }
         if (hit) { res[kind] = hit; res[kind + "Title"] = item.title; } else if (!res[kind + "Title"]) res[kind + "Title"] = item.title;
       }
     }
@@ -452,7 +463,10 @@ async function autoLookups() {
   const d2 = effectiveData();
   const names = String(d2.groupCompanies || "").split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean).join("|");
   if (names && project.groupChecked !== names) await lookupGroup();
-  if (!project.ipoChecked && (d2.company || d2.name)) await lookupIpo();
+  // re-check when the names change (a rating rationale often brings the registered name later), unless already listed
+  const ipoDoc = project.docs.find((x) => x.kind === "ipo");
+  const ipoKey = ipoNames().join("|");
+  if (ipoKey && project.ipoChecked !== ipoKey && ipoDoc?.fields?.ipoStatus?.value !== "listed") await lookupIpo();
 }
 
 async function research() {
