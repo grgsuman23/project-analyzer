@@ -1,11 +1,11 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=51";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=51";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=51";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=51";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=51";
-import { buildReport } from "./report.js?v=51";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=51";
-import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=51";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=52";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=52";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=52";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=52";
+import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=52";
+import { buildReport } from "./report.js?v=52";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=52";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=52";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);

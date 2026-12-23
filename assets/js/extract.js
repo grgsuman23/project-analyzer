@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=51";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=52";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -77,17 +77,25 @@ function snippetAt(text, idx, len = 90) {
 }
 
 // Find a label, then the first value matching valueRx within `win` characters after it.
-function after(text, labelRx, valueRx, win = 160) {
+function after(text, labelRx, valueRx, win = 160, skip = null) {
   const re = new RegExp(labelRx.source, labelRx.flags.includes("g") ? labelRx.flags : labelRx.flags + "g");
+  const vre = new RegExp(valueRx.source, valueRx.flags.includes("g") ? valueRx.flags : valueRx.flags + "g");
   let m;
   while ((m = re.exec(text))) {
     const start = m.index + m[0].length;
     const chunk = text.slice(start, start + win);
-    const v = chunk.match(valueRx);
-    if (v) return { match: v, index: start + v.index, snippet: snippetAt(text, m.index, 110) };
+    vre.lastIndex = 0;
+    let v;
+    while ((v = vre.exec(chunk))) {
+      if (!v[0]) { vre.lastIndex++; continue; }
+      if (skip && skip(chunk.slice(v.index + v[0].length))) continue;
+      return { match: v, index: start + v.index, snippet: snippetAt(text, m.index, 110) };
+    }
   }
   return null;
 }
+// "project cost (~NPR 204 million per MW)" is a per-MW figure, not the total
+const PER_MW = (rest) => /^\s*(?:\/|per)\s*(?:MW|megawatt)\b/i.test(rest);
 
 
 // Salient-features tables come through as "Label\n :\n Value" rows under numbered headings
@@ -388,10 +396,10 @@ export function extractFields(rawText, source = "document") {
   if (rv) set("river", rv[1], snippetAt(text, rv.index), "medium");
 
   // cost & financing
-  h = after(text, /(total|estimated|revised)?\s*project\s+cost|cost\s+of\s+the\s+project|total\s+(investment|cost)/i, MONEY, 140);
+  h = after(text, /(total|estimated|revised)?\s*project\s+cost|cost\s+of\s+the\s+project|total\s+(investment|cost)/i, MONEY, 140, PER_MW);
   if (h) set("costCr", moneyToCrore(h.match[1], h.match[2]), h.snippet, "high");
   if (!out.costCr) {
-    h = after(text, /(estimated|total)\s+(investment|cost)(\s+requirement)?|estimated\s+to\s+cost|investment\s+(requirement\s+)?of|will\s+cost/i, MONEY, 60);
+    h = after(text, /(estimated|total)\s+(investment|cost)(\s+requirement)?|estimated\s+to\s+cost|investment\s+(requirement\s+)?of|will\s+cost/i, MONEY, 60, PER_MW);
     if (h) set("costCr", moneyToCrore(h.match[1], h.match[2]), h.snippet, "medium");
   }
   // "a relatively lower debt mix of ~59%", "~80% of which is debt financed"

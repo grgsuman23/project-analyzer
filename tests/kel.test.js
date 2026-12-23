@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { extractFields } from "../assets/js/extract.js";
+import { extractFields, normalise } from "../assets/js/extract.js";
 
 test("Kabeli Energy site: project districts not the Kathmandu office, new type after a design change, progress, parent", () => {
   const f = extractFields(readFileSync(new URL("./fixtures/kel.txt", import.meta.url), "utf8"), "kel.com.np");
@@ -176,4 +176,14 @@ test("PPA season split (4:8 vs 6:6) is read; the 30% dry minimum applies to 6:6,
   const flag = (x) => analyse({ ...base, ...x }).redFlags.some((r) => /Dry-season share/.test(r.label));
   assert.equal(flag({ dryMonths: "6" }), true);
   assert.equal(flag({ dryMonths: "4" }), false);
+});
+
+test("a per-MW cost next to 'project cost' is not taken as the total (Hilton: ~NPR 204 million per MW × 12 MW)", () => {
+  const t = normalise("Hilton Hydro Energy Limited operates the 12 - MW Upper Hilton hydropower project. The early COD enables it to avail all tariff escalations, along with the advantages associated with a relatively lower project cost (~NPR 204 million per MW), with decent plant load factor (PLF) of ~68%.");
+  const f = extractFields(t, "icra.pdf");
+  assert.equal(f.mw.value, 12);
+  assert.equal(f.costCr.value, 244.8);
+  // Sasha: the total is still read, not the per-MW figure beside it
+  const s = extractFields(normalise("The latest estimated project cost is NPR 6,731 million (NPR ~ 224 million/MW), ~80% of which is debt financed."), "x");
+  assert.equal(s.costCr.value, 673.1);
 });
