@@ -154,6 +154,7 @@ export const DEFAULT_SETTINGS = {
   flagDragHigh: 2,
   flagDragMedium: 1,
   flagDragCap: 12,
+  targetReturnPct: 15, // return used for the highest price worth paying
   minDrySharePct: 30,
   dryShareGoodPct: 33, // strength only above this
   geo: DEFAULT_GEO,

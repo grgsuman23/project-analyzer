@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=53";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=54";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;
@@ -25,6 +25,15 @@ export function irr(cfs) {
     const mid = (lo + hi) / 2;
     if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid;
   }
+  return ((lo + hi) / 2) * 100;
+}
+
+// IRR for cash flows at any (fractional) time: [{t: years from today, c: amount}]. The first outflow is at t = 0.
+export function irrAt(flows) {
+  const npv = (r) => flows.reduce((s, f) => s + f.c / Math.pow(1 + r, f.t), 0);
+  let lo = -0.9, hi = 5;
+  if (npv(lo) * npv(hi) > 0) return null;
+  for (let i = 0; i < 100; i++) { const mid = (lo + hi) / 2; if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid; }
   return ((lo + hi) / 2) * 100;
 }
 
@@ -102,6 +111,18 @@ export function peakPremium(d, s, peakRate) {
   return (Math.max(0, peakRate - dryRate) * kWh) / 1e6;
 }
 
+// Years from today until the plant earns. Operating: 0. Building: the later of the RCOD and what the remaining work
+// needs at a typical pace (45 months for a whole project). Unknown: the construction-years setting.
+const MONTHS_PER_PCT = 0.45;
+export function yearsToCOD(d, dv, s) {
+  if (d.stage === "operating") return 0;
+  const p = num(d.progressPct);
+  const need = p !== null ? ((100 - Math.min(100, p)) * MONTHS_PER_PCT) / 12 : null;
+  const rcod = dv.monthsToRCOD !== null && dv.monthsToRCOD > 0 ? dv.monthsToRCOD / 12 : null;
+  if (need === null && rcod === null) return s.constructionYears;
+  return Math.max(need ?? 0, rcod ?? 0);
+}
+
 // ---------------------------------------------------------------- financial model
 export function model(d, s, mod = {}) {
   const mw = num(d.mw), cost0 = num(d.costCr), E0 = num(d.energyGWh);
@@ -157,15 +178,23 @@ export function model(d, s, mod = {}) {
   const dscrs = rows.filter((r) => r.dscr !== null).map((r) => r.dscr);
   let cum = -equity, payback = null;
   for (const r of rows) { const prev = cum; cum += r.equityCF; if (payback === null && cum >= 0) { payback = r.t - 1 + (-prev / r.equityCF); } }
+  // What a buyer of shares gets: the whole price paid today, then the cash flows still to come (an operating plant has
+  // already used up some of its years; a plant being built pays nothing until COD).
   const entryMult = mod.entryMult || 1;
-  const investorCF = eqCF.map((c, i) => (i < cy ? c * entryMult : c));
+  const face = num(d.faceValue) || s.faceValue;
+  const elapsed = dv.yearsOperating || 0;
+  const wait = yearsToCOD(d, dv, s) + (mod.delayYears || 0);
+  const perShare = rows.filter((r) => r.t - elapsed > 0).map((r) => ({ t: wait + r.t - elapsed, c: (r.equityCF / equity) * face }));
+  const investorIRR = irrAt([{ t: 0, c: -face * entryMult }, ...perShare]);
+  const priceFor = (pct) => perShare.reduce((a, f) => a + f.c / Math.pow(1 + pct / 100, f.t), 0);
   return {
+    perShare, wait, elapsed, face, priceFor,
     years, cost, debt, equity, notes,
     rev1: rows[0].revenue, ebitda1: rows[0].ebitda,
     ebitdaMargin1: (rows[0].ebitda / rows[0].revenue) * 100,
     avgDSCR: dscrs.length ? dscrs.reduce((a, b) => a + b, 0) / dscrs.length : null,
     minDSCR: dscrs.length ? Math.min(...dscrs) : null,
-    equityIRR: irr(eqCF), projectIRR: irr(prCF), investorIRR: irr(investorCF),
+    equityIRR: irr(eqCF), projectIRR: irr(prCF), investorIRR,
     payback, rows,
   };
 }
@@ -179,6 +208,24 @@ export const SCENARIOS = [
   { id: "curtail", label: "Wet-season curtailment 15%", mod: { wetCurtail: 0.15 } },
   { id: "combo", label: "Combined downside", mod: { energyAdd: -0.1, costAdd: 0.1, interestAdd: 1 } },
 ];
+// Once a plant runs, its cost is spent and its COD is past: test what can still go wrong.
+export function scenariosFor(d) {
+  if (d.stage !== "operating") return SCENARIOS;
+  return [...SCENARIOS.filter((x) => !["cost", "delay", "combo"].includes(x.id)),
+    { id: "combo", label: "Combined downside", mod: { energyAdd: -0.1, wetCurtail: 0.15, interestAdd: 1 } }];
+}
+
+
+// Highest price per share that still earns each target return, from the modelled dividends alone (no resale).
+export function priceGuide(fin, targets = [10, 12, 15, 18, 20]) {
+  return fin ? targets.map((t) => ({ target: t, price: Math.max(0, fin.priceFor(t)) })) : [];
+}
+// Return if the shares are sold at a given market price once they can be traded (IPO + lock-in).
+export function exitTable(fin, entryPrice, years, multiples = [1, 2, 3, 4]) {
+  if (!fin || !years || years < 0.5) return [];
+  const divs = fin.perShare.filter((f) => f.t <= years);
+  return multiples.map((m) => { const price = m * fin.face; return { price, irr: irrAt([{ t: 0, c: -entryPrice }, ...divs, { t: years, c: price }]) }; });
+}
 
 // ---------------------------------------------------------------- metrics
 // Each metric: pillar, label, weight inside pillar, value + score + plain-English reading.
@@ -271,7 +318,7 @@ export function buildMetrics(d, s, dv, fin) {
     const m = dv.monthsToRCOD, p = num(d.progressPct);
     let sc;
     if (m < 0) sc = 0;
-    else if (p !== null) { const needed = 100 - p; const monthsNeeded = needed * 0.45; sc = clamp(50 + (m - monthsNeeded) * 2.5, 5, 95); }
+    else if (p !== null) { const needed = 100 - p; const monthsNeeded = needed * MONTHS_PER_PCT; sc = clamp(50 + (m - monthsNeeded) * 2.5, 5, 95); }
     else sc = m > 36 ? 60 : m > 18 ? 50 : 35;
     push(metric("offtake", "rcod", "Time to RCOD vs progress", 2, m, sc, m < 0 ? `RCOD passed ${fmtN(-m, " months", 0)} ago` : `${fmtN(m, " months", 0)} left`,
       "Comfortable time left to meet the required COD.", m < 0 ? "Required COD has passed without operation: PPA penalties and extension risk." : "Little time left to meet RCOD at the current pace; PPA penalties possible."));
@@ -375,11 +422,32 @@ export function dataIssues(d) {
   return out;
 }
 
+// The inputs that matter most. A plant already running is judged on its operating date and output, not on its RCOD,
+// financial closure or substation.
+export function coreFields(d) {
+  const all = ["mw", "type", "district", "energyGWh", "dryGWh", "costCr", "debtPct", "interestPct", "ppaStatus", "ppaType", "stage", "promoterMW", "promoterDelays", "genLicenceDate", "entryPrice"];
+  return d.stage === "operating" ? [...all, "codDate", "actualGWh"] : [...all, "rcod", "fcStatus", "substationStatus"];
+}
+
+// One finding repeated across several documents (or several copies of one document) counts once.
+export function uniqueEvidence(evidence) {
+  const seen = new Map();
+  for (const e of evidence) {
+    if (e.confirmed === false) continue;
+    const k = [e.kind, e.pillar, e.label].join("|"), had = seen.get(k);
+    if (!had) seen.set(k, { ...e, count: 1 });
+    else { had.count++; if (e.severity === "high" && had.severity !== "high") seen.set(k, { ...e, count: had.count }); }
+  }
+  return [...seen.values()];
+}
+
 export function analyse(d, settingsIn, evidence = []) {
+  evidence = uniqueEvidence(evidence);
   const s = mergeSettings(settingsIn);
   const dv = derive(d, s);
   const fin = model(d, s);
-  if (fin) fin.notes.push(`Equity and project cost are assumed to be spent evenly over ${s.constructionYears} construction year(s) before COD.`);
+  if (fin) fin.notes.push(`Equity and project cost are assumed to be spent evenly over ${s.constructionYears} construction year(s) before COD.`,
+    `Your return assumes the full price is paid today; ${fin.elapsed ? `${r1(fin.elapsed)} years of operation are already used up` : fin.wait ? `the first cash arrives after COD, about ${r1(fin.wait)} years from now` : "cash flows start now"}. All free cash is treated as paid out.`);
   const entryMult = dv.entryPremium || 1;
   const finWithEntry = fin ? model(d, s, { entryMult }) : null;
   const metrics = buildMetrics(d, s, dv, finWithEntry);
@@ -400,9 +468,9 @@ export function analyse(d, settingsIn, evidence = []) {
   const drag = Math.min(s.flagDragCap, flagMetrics.reduce((a, m) => a + (m.score <= 20 ? s.flagDragHigh : s.flagDragMedium), 0));
   const composite = base === null ? null : Math.max(0, Math.round(base - drag));
   // completeness = share of the core inputs present
-  const core = ["mw", "type", "district", "energyGWh", "dryGWh", "costCr", "debtPct", "interestPct", "ppaStatus", "ppaType", "rcod", "stage", "fcStatus", "substationStatus", "promoterMW", "promoterDelays", "genLicenceDate", "entryPrice"];
-  const present = core.filter((k) => d[k] !== undefined && d[k] !== null && d[k] !== "").length;
-  const completeness = Math.round((present / core.length) * 100);
+  const core = coreFields(d);
+  const present = core.filter((k) => d[k] !== undefined && d[k] !== null && d[k] !== "" && !(k === "type" && d.typeAssumed));
+  const completeness = Math.round((present.length / core.length) * 100);
   const ko = knockouts(d, s, dv, fin);
   let verdict;
   if (ko.length) verdict = { code: "ko", label: "Not investable (knock-out)", tone: "critical" };
@@ -421,12 +489,20 @@ export function analyse(d, settingsIn, evidence = []) {
     if (e.kind === "flag") redFlags.push(item); else strengths.push(item);
   }
   redFlags.sort((a, b) => (a.severity === "high" ? 0 : 1) - (b.severity === "high" ? 0 : 1));
-  const scenarios = fin ? SCENARIOS.map((sc) => {
+  // points each measure takes off the overall score, largest first
+  const lost = [];
+  for (const p of avail) {
+    const totalW = p.metrics.reduce((x, m) => x + m.weight, 0);
+    for (const m of p.metrics) if (m.score < 75) lost.push({ id: m.id, pillar: p.id, label: m.label, value: m.display, text: m.bad, score: m.score,
+      points: (p.weight / wSum) * (m.weight / totalW) * (100 - m.score) + (m.score <= 35 && m.bad ? (m.score <= 20 ? s.flagDragHigh : s.flagDragMedium) : 0) });
+  }
+  lost.sort((x, y) => y.points - x.points);
+  const scenarios = fin ? scenariosFor(d).map((sc) => {
     const m = model(d, s, { ...sc.mod, entryMult });
     return { ...sc, equityIRR: r1(m.equityIRR), investorIRR: r1(m.investorIRR), minDSCR: r2(m.minDSCR), avgDSCR: r2(m.avgDSCR), payback: r1(m.payback) };
   }) : [];
   return {
-    settings: s, derived: dv, fin: finWithEntry, dataIssues: dataIssues(d), metrics, pillars, composite, baseScore: base === null ? null : Math.round(base), drag, completeness, knockouts: ko, verdict,
+    settings: s, derived: dv, fin: finWithEntry, dataIssues: dataIssues(d), metrics, pillars, lost, missing: core.filter((k) => !present.includes(k)), composite, baseScore: base === null ? null : Math.round(base), drag, completeness, knockouts: ko, verdict,
     strengths, redFlags, watch, scenarios,
     assumptions: [...dv.assumptions, ...(fin ? fin.notes : ["Financial model needs capacity, annual energy and project cost."])],
   };

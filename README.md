@@ -69,3 +69,9 @@ Policy context and thresholds were set in December 2026 (NEA Rs 8.40 / 4.80 tari
 ## Releasing an update
 
 Run `node scripts/bump-version.mjs` before committing. It stamps the script URLs with a new version so browsers load the update at once.
+
+## Release 54
+- Score, verdict and key figures now head the page; each project opens in full-width sections (Overview, Returns, Peers, Evidence, Sources and data, Assumptions).
+- New: scheme profile, what costs the score most, questions for the promoter, missing-figure list, what-if sliders, price guide and exit table.
+- The buyer's return now assumes the price is paid today: operating plants count only the years left, plants under construction wait for COD.
+- A finding repeated in several documents is penalised once; duplicate copies of a report are dropped; library peers are rescored on current rules.

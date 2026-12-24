@@ -1,6 +1,6 @@
 // Investment Snapshot: a one-glance card of strengths and red flags, each with project-vs-peer bars.
-import { peerMetrics, quantile } from "./engine.js?v=53";
-import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=53";
+import { peerMetrics, quantile } from "./engine.js?v=54";
+import { HEAD_REFERENCE, DEFAULT_GEO, ratingScore } from "./benchmarks.js?v=54";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v) => (v === "" || v === null || v === undefined || !isFinite(Number(v)) ? null : Number(v));
@@ -43,7 +43,7 @@ function barsHtml(rows, tone) {
 }
 
 function tile(t) {
-  return `<div class="ss-tile ${t.kind}${t.wide ? " ss-wide" : ""}"><div class="ss-head"><span class="ss-ico">${icon(t.icon)}</span><div><div class="ss-big">${esc(t.headline)}</div>${t.lines.map((l) => `<div class="ss-sub">${esc(l)}</div>`).join("")}</div></div>${t.rows && t.rows.length ? barsHtml(t.rows, t.kind === "good" ? "g" : "r") : ""}</div>`;
+  return `<div class="ss-tile ${t.kind}${t.wide ? " ss-wide" : ""}"><div class="ss-head"><span class="ss-ico">${icon(t.icon)}</span><div><div class="ss-big">${esc(t.headline)}</div>${t.lines.map((l) => `<div class="ss-sub">${esc(l)}</div>`).join("")}</div></div>${t.rows && (t.rows.length > 1 || t.rows[0]?.max) ? barsHtml(t.rows, t.kind === "good" ? "g" : "r") : ""}</div>`;
 }
 
 const validDate_ = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
@@ -131,7 +131,7 @@ export function snapshotTiles({ a, d, pool, short }) {
   const txGap = num(d.txProgressPct) !== null ? (num(d.progressPct) ?? 50) - num(d.txProgressPct) : null;
   if (d.stage !== "operating" && ((txGap !== null && txGap >= 25) || ["planned", "under_construction"].includes(d.substationStatus) || d.curtailment === "yes")) {
     const lines = [];
-    if (["planned", "under_construction"].includes(d.substationStatus)) lines.push(`${d.substation ? d.substation + " substation" : "Substation"} not ready${num(d.txProgressPct) !== null ? "; own line:" : ""}`);
+    if (["planned", "under_construction"].includes(d.substationStatus)) lines.push(`${d.substation ? d.substation + " substation" : "Substation"} not ready`);
     else if (d.curtailment === "yes") lines.push("Corridor under NEA curtailment");
     else lines.push("Own line far behind the plant");
     bad.push({ kind: "bad", icon: "link", headline: "Evacuation", lines, rows: num(d.txProgressPct) !== null ? [{ label: "Line", value: num(d.txProgressPct), display: f(num(d.txProgressPct), 0) + "%", max: 100 }] : [], pri: 88 });
@@ -163,20 +163,26 @@ export function snapshotTiles({ a, d, pool, short }) {
   // fill with the analysis' own strong scores so a project is never shown with an empty strengths panel
   const COVERED = new Set(["debtPct", "entryPremium", "investorIRR", "liquidity", "size", "type", "licence", "ipoStage", "equityIRR", "plf", "costPerMW", "dryShare", "minDSCR", "stage", "opYears", "generation", "headrace", "penstock", "fc", "ppa", "grid", "txProgress", "rating", "promoterMW", "promoterHealth", "peaking", "late", "rcod"]);
   const PICON = { financial: "coin", technical: "bolt", offtake: "shield", promoter: "users", location: "wave", size: "chart", investment: "trend" };
-  const NICE = { revenueYield: (m) => `${m.display} revenue yield`, payback: (m) => `${m.display} payback`, promoterYears: (m) => `${m.display} in hydropower`, promoterProjects: (m) => `${m.display} projects operated` };
+  const NICE = { revenueYield: (m) => `${m.display} revenue yield`, payback: (m) => `${m.display} payback`, promoterYears: (m) => `${m.display} in hydropower`, promoterProjects: (m) => `${m.display} projects operated`, txLineKm: (m) => `${m.display} line`, gridDistance: (m) => `${m.display} line`, interestPct: (m) => `${m.display} interest`, remote: () => "Accessible region" };
+  const WHY = { revenueYield: "Year-1 revenue against project cost", payback: "Equity back from COD (modelled)", promoterYears: "Long experience in the sector", promoterProjects: "Repeat developer", txLineKm: "Short own line to the grid", gridDistance: "Short own line to the grid", interestPct: "Reasonable borrowing cost", remote: "Easier transport of equipment and O&M" };
   if (good.length < 6) {
     for (const m of [...(a.metrics || [])].filter((m) => m.score >= 75 && !COVERED.has(m.id)).sort((x, y) => y.score * y.weight - x.score * x.weight)) {
       if (good.length >= 6) break;
       if (good.some((g) => g.fallbackDisplay === String(m.display))) continue; // "10 km line" and "10 km to grid" are the same fact
-      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: NICE[m.id] ? NICE[m.id](m) : String(m.display ?? "").length <= 10 ? `${m.display} ${m.label.replace(/\s*\(.*\)$/, "").toLowerCase()}`.slice(0, 40) : String(m.display ?? "").slice(0, 28) || m.label, lines: [m.label], rows: [], pri: 30 + m.score / 10, fallbackDisplay: String(m.display) });
+      good.push({ kind: "good", icon: PICON[m.pillar] || "gauge", headline: NICE[m.id] ? NICE[m.id](m) : String(m.display ?? "").length <= 10 ? `${m.display} ${m.label.replace(/\s*\(.*\)$/, "").toLowerCase()}`.slice(0, 40) : String(m.display ?? "").slice(0, 28) || m.label, lines: [WHY[m.id] || m.label], rows: [], pri: 30 + m.score / 10, fallbackDisplay: String(m.display) });
     }
   }
 
-  return { good: arrange(good.slice(0, 8)), bad: bad.slice(0, 8), peers: P };
+  return { good: arrange(good.slice(0, 8)), bad: arrange(bad.slice(0, 8)), peers: P };
 }
 
 // keep wide tiles at the end so the two-column grid stays tidy
-function arrange(list) { return [...list.filter((t) => !t.wide), ...list.filter((t) => t.wide)]; }
+// and let an odd last tile fill its row instead of leaving a hole
+function arrange(list) {
+  const narrow = list.filter((t) => !t.wide), wide = list.filter((t) => t.wide);
+  if (narrow.length % 2) narrow.push({ ...narrow.pop(), wide: true });
+  return [...narrow, ...wide];
+}
 
 export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   const short = (d.company || d.name || "Project").replace(/\b([A-Z])\.(?=[A-Z])/g, "$1").replace(/\b(Private|Pvt\.?|Limited|Ltd\.?|Company|Co\.)(?=\s|$)/gi, "").replace(/[.\s]+$/, "").replace(/\s+/g, " ").trim();
@@ -202,7 +208,7 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
   const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   const verdictTone = a.verdict.tone === "good" ? "g" : a.verdict.tone === "critical" ? "r" : "a";
   return `<div class="snapshot" id="snapshot-card">
-  <div class="ss-top"><div><div class="ss-kicker">SAMVARDHAN CAPITAL · INVESTMENT SNAPSHOT</div><div class="ss-title">${esc(short)}</div></div>
+  <div class="ss-top"><div><div class="ss-kicker">Samvardhan Capital investment snapshot</div><div class="ss-title">${esc(short)}</div></div>
     <div class="ss-pills">${pills.map((p) => `<span class="ss-pill">${esc(p)}</span>`).join("")}${a.composite !== null ? `<span class="ss-pill ss-score ${verdictTone}">Score ${a.composite}/100 · ${esc(a.verdict.label.replace(/ — .*/, ""))}</span>` : ""}</div></div>
   <div class="ss-body">
     <section class="ss-panel good"><div class="ss-ph"><span>${icon("thumb")} Strengths</span><span class="ss-count">${good.length}</span></div><div class="ss-grid">${good.map(tile).join("") || `<div class="ss-empty">No clear strengths found yet — add more data.</div>`}</div></section>
@@ -214,7 +220,13 @@ export function buildSnapshot({ a, d, pool, docs, peerLabel }) {
 
 export async function snapshotPng(el, filename) {
   if (!window.html2canvas) await new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"; s.onload = res; s.onerror = () => rej(new Error("Image export library did not load")); document.head.appendChild(s); });
-  const canvas = await window.html2canvas(el, { scale: 2, backgroundColor: "#ffffff", useCORS: true });
+  // always export the full two-column layout, whatever the screen width
+  const box = document.createElement("div");
+  box.style.cssText = "position:absolute;left:-12000px;top:0;width:1080px";
+  box.appendChild(el.cloneNode(true)); document.body.appendChild(box);
+  let canvas;
+  try { await document.fonts?.ready; canvas = await window.html2canvas(box.firstChild, { scale: 2, backgroundColor: "#ffffff", useCORS: true, windowWidth: 1280 }); }
+  finally { box.remove(); }
   const a = document.createElement("a");
   a.href = canvas.toDataURL("image/png");
   a.download = filename;

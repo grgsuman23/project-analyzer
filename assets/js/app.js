@@ -1,11 +1,12 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS } from "./engine.js?v=53";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=53";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=53";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=53";
-import { scoreTrack, pillarBars, peerStrip, installTooltip } from "./charts.js?v=53";
-import { buildReport } from "./report.js?v=53";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=53";
-import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=53";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS, model, priceGuide, exitTable, coreFields } from "./engine.js?v=54";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=54";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=54";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=54";
+import { scoreTrack, pillarBars, lostBars, stressBars, cashChart, schemeProfile, peerStrip, installTooltip } from "./charts.js?v=54";
+import { nextSteps } from "./advice.js?v=54";
+import { buildReport } from "./report.js?v=54";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=54";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=54";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -33,14 +34,15 @@ let teamKey = load("ha.teamKey", "");
 let aiEnabled = false;
 let project = load("ha.draft", null) || blankProject();
 let lastAnalysis = null;
-let resultTab = "summary";
+let resultTab = "overview";
+let whatIf = null; // slider positions on the Returns tab; never saved, never changes the score
 let peerOpts = { sameTypeOnly: false, minYear: "" };
 const docText = new Map(); // doc id -> full text (kept in memory only)
 
 // ------------------------------------------------------------------ backend (Google Apps Script web app)
 let backendUrl = load("ha.backend", "") || window.HA_CONFIG?.backendUrl || "";
 let backendInfo = { ok: false, ai: false, team: false };
-const NO_BACKEND = "Connect the free Google Apps Script backend in Method & settings to fetch links, use AI research or the team library. Uploading PDFs works without it.";
+const NO_BACKEND = "Connect the free Google Apps Script backend in Settings to fetch links, use AI research or the team library. Uploading PDFs works without it.";
 const SITE_DOWN = "The site is down or under maintenance right now. Try again later — meanwhile enter the company name and use “Find credit ratings”, or paste a report or news link.";
 async function apiGet(params) {
   if (!backendUrl) throw new Error(NO_BACKEND);
@@ -61,11 +63,25 @@ async function apiPost(body) {
 function blankProject() { return { id: uid(), manual: {}, docs: [], evidenceState: {}, research: null }; }
 const persistDraft = debounce(() => save("ha.draft", project), 400);
 
+// Older analyses could hold the same report several times; keep the newest copy, plus any whose signals you reviewed.
+function dropDuplicateDocs(p) {
+  const seen = new Set();
+  p.docs = (p.docs || []).slice().reverse().filter((d) => {
+    if (!d.url || !["html", "pdf"].includes(d.kind)) return true;
+    const k = d.url.replace(/#.*$/, "").replace(/\/$/, "");
+    if (seen.has(k) && !Object.keys(p.evidenceState || {}).some((e) => e.startsWith(d.id + ":"))) return false;
+    seen.add(k); return true;
+  }).reverse();
+  return p;
+}
+project = dropDuplicateDocs(project);
+
 // ------------------------------------------------------------------ data merging
 function extracted() { return mergeFocused(project.docs.filter((d) => d.fields).map((d) => d.fields), project.manual?.mw); }
 function effectiveData() {
   const ex = extracted();
   const d = { faceValue: settings.faceValue, type: "ROR" };
+  if (!ex.type && !project.manual.type) d.typeAssumed = true;
   for (const [k, v] of Object.entries(ex)) d[k] = v.value;
   for (const [k, v] of Object.entries(project.manual)) d[k] = v;
   return d;
@@ -86,17 +102,24 @@ function libraryPeers(excludeId) {
   return [...library, ...teamItems].filter((r) => r.id !== excludeId && r.data).map((r) => ({
     name: r.data.name || "Saved analysis", mw: r.data.mw, type: r.data.type, district: r.data.district, costCr: r.data.costCr,
     energyGWh: r.data.energyGWh, dryGWh: r.data.dryGWh, debtPct: r.data.debtPct, year: r.savedAt ? +r.savedAt.slice(0, 4) : null,
-    equityIRR: r.summary?.equityIRR, score: r.summary?.score, source: "Library", fromLibrary: true,
+    ...freshSummary(r), source: "Library", fromLibrary: true,
   }));
 }
+// scores of saved projects are recalculated, so peers are compared on today's rules and settings
+function freshSummary(r) { const a = analyseRecord(r); return { equityIRR: a.fin?.equityIRR ?? null, score: a.composite }; }
 function peerPool(excludeId) { return [...SEED_PEERS, ...customPeers, ...libraryPeers(excludeId)]; }
 
 // ------------------------------------------------------------------ form
+const openSections = new Set(["identity", "size"]);
 function renderForm() {
   const ex = extracted();
   const d = effectiveData();
   const districtOpts = `<option value="">—</option>` + Object.entries(DISTRICTS).map(([p, list]) => `<optgroup label="${p}">${list.map((x) => `<option>${x}</option>`).join("")}</optgroup>`).join("");
-  $("#data-form").innerHTML = SECTIONS.map((s) => `<fieldset><legend>${s.label}</legend><div class="fields">${FIELDS.filter((f) => f.section === s.id).map((f) => {
+  const key = new Set(coreFields(d));
+  $("#data-form").innerHTML = SECTIONS.map((s) => {
+    const fs = FIELDS.filter((f) => f.section === s.id), blank = (f) => (d[f.id] ?? "") === "" || (f.id === "type" && d.typeAssumed);
+    const filled = fs.filter((f) => !blank(f)).length, need = fs.filter((f) => key.has(f.id) && blank(f)).length;
+    return `<details data-sec="${s.id}" ${openSections.has(s.id) ? "open" : ""}><summary><span>${s.label}</span><span class="note">${need ? `<b class="need">${need} key ${need > 1 ? "figures" : "figure"} missing</b> ` : ""}${filled} of ${fs.length} filled</span></summary><div class="fields">${fs.map((f) => {
     const v = d[f.id] ?? "";
     let input;
     if (f.type === "select") input = `<select name="${f.id}" id="f-${f.id}">${f.options.map(([val, lab]) => `<option value="${val}" ${String(v) === val ? "selected" : ""}>${lab}</option>`).join("")}</select>`;
@@ -106,8 +129,9 @@ function renderForm() {
     const isManual = Object.prototype.hasOwnProperty.call(project.manual, f.id);
     if (isManual && ex[f.id]) tag = `<span class="tag manual" data-restore="${f.id}" data-tip="Found in ${esc(ex[f.id].source)}: ${esc(String(ex[f.id].value))}. Click to restore.">edited · restore</span>`;
     else if (!isManual && ex[f.id]) tag = `<span class="tag ${ex[f.id].confidence === "low" ? "low" : ""}" data-tip="${esc(ex[f.id].snippet || "")}">${esc(ex[f.id].source)} · ${ex[f.id].confidence}</span>`;
-    return `<div class="field"><label for="f-${f.id}">${f.label}${f.unit ? ` <span class="unit">(${f.unit})</span>` : ""}</label>${input}${tag}</div>`;
-  }).join("")}</div></fieldset>`).join("");
+    return `<div class="field${key.has(f.id) && blank(f) ? " missing" : ""}"><label for="f-${f.id}">${f.label}${f.unit ? ` <span class="unit">(${f.unit})</span>` : ""}</label>${input}${tag}</div>`;
+  }).join("")}</div></details>`;
+  }).join("");
 }
 
 function onFormInput(e) {
@@ -123,10 +147,11 @@ function onFormInput(e) {
 
 // ------------------------------------------------------------------ sources
 function renderSources() {
+  renderBusy();
   $("#source-list").innerHTML = project.docs.map((d) => {
     const nf = d.fields ? Object.keys(d.fields).length : 0, ne = (d.evidence || []).length;
     const tmpl = d.template ? `<div class="small" style="color:var(--warn,#b26a00);margin-top:2px">Looks like an unfinished template (${esc(d.template)}): its figures are treated as weak hints.</div>` : "";
-    const status = d.status === "loading" ? `<span class="spinner"></span> ${esc(d.progress || "reading…")}` : d.status === "error" ? `<span style="color:var(--crit)">${esc(d.error)}</span>` : `${nf} figures · ${ne} signals${d.chars ? ` · ${f1(d.chars / 1000, 0)}k chars` : ""}`;
+    const status = d.status === "loading" ? `<span class="spinner"></span> ${esc(d.progress || "reading…")}` : d.status === "error" ? `<span style="color:var(--crit)">${esc(d.error)}</span>` : `${nf} figure${nf === 1 ? "" : "s"}, ${ne} signal${ne === 1 ? "" : "s"} found`;
     const links = (d.links || []).slice(0, d.kind === "ratings" ? 15 : 14).map((l) => d.kind === "ipo" ? `<a class="chip" href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.text)}</a>` : `<button class="chip" data-fetch="${esc(l.href)}" data-tip="${esc(l.href)}">${l.pdf ? "PDF · " : ""}${esc(l.text)}</button>`).join("");
     const sources = (d.sources || []).slice(0, 10).map((s) => `<a class="chip" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>`).join("");
     const actions = [
@@ -235,7 +260,8 @@ async function crawlSite(doc) {
 
 async function fetchUrl(url, depth = 0) {
   if (!/^https?:\/\//i.test(url)) url = "https://" + url;
-  if (depth > 0 && project.docs.some((x) => x.url && sameUrl(x.url, url))) return;
+  const had = project.docs.find((x) => x.url && sameUrl(x.url, url) && x.status !== "error");
+  if (had) { if (depth === 0) { await rereadDoc(had.id); toast("Already in your sources, so it was read again."); } return; }
   const doc = { id: uid(), name: new URL(url).hostname, url, kind: "html", status: "loading", progress: "fetching…" };
   const proj = project;
   project.docs.push(doc); renderSources();
@@ -335,14 +361,14 @@ function aiFields(raw, sourceName, conf = "medium") {
 
 async function checkAi() {
   aiEnabled = false; backendInfo = { ok: false, ai: false, team: false };
-  if (!backendUrl) $("#ai-status").textContent = "Backend not connected — link fetching and AI are off (see Method & settings)";
+  if (!backendUrl) $("#ai-status").textContent = "Backend not connected — link fetching and AI are off (see Settings)";
   else {
     $("#ai-status").innerHTML = `<span class="spinner"></span> Connecting to backend…`;
     try {
       backendInfo = await apiGet({ action: "ping" });
       aiEnabled = !!backendInfo.ai;
       $("#ai-status").textContent = aiEnabled ? `Backend connected · AI on (${backendInfo.model})` : "Backend connected · AI off — add GEMINI_API_KEY in the Apps Script settings";
-    } catch (e) { $("#ai-status").textContent = "Backend not reachable — check the URL in Method & settings"; }
+    } catch (e) { $("#ai-status").textContent = "Backend not reachable — check the URL in Settings"; }
   }
   $("#btn-research").disabled = !aiEnabled;
   $("#btn-ratings").disabled = !backendInfo.ok;
@@ -557,11 +583,39 @@ function recompute() {
   const d = effectiveData();
   const a = analyse(d, settings, allEvidence());
   lastAnalysis = { a, d };
-  $("#project-title").textContent = d.name || "New analysis";
-  $("#project-sub").textContent = [d.mw && `${d.mw} MW`, d.type, d.district && `${d.district}${a.derived.province ? ", " + a.derived.province : ""}`, d.company].filter(Boolean).join(" · ") || "Add sources, check the extracted figures, then read the score.";
-  $("#completeness").textContent = `· ${a.completeness}% of key inputs`;
+  $("#project-title").textContent = d.name || d.company || "New analysis";
+  $("#project-sub").textContent = [d.mw && `${d.mw} MW ${{ ROR: "run-of-river", PROR: "peaking run-of-river", Storage: "storage" }[d.type] || ""}`, d.district && `${d.district}${a.derived.province ? ", " + a.derived.province : ""}`, d.company && d.company !== d.name ? d.company : null].filter(Boolean).join("  |  ") || "Start with the project's website or a rating report. The score appears as soon as there is enough to judge.";
+  $("#completeness").textContent = `${a.completeness}% of the key figures are in.`;
   renderResults();
-  renderSnapshot();
+}
+
+const isEmpty = () => !project.docs.length && !Object.keys(project.manual).length;
+function renderBusy() {
+  const el = $("#busy"); if (!el) return;
+  const n = project.docs.filter((x) => x.status === "loading").length;
+  el.innerHTML = n ? `<span class="spinner"></span> Reading ${n} source${n > 1 ? "s" : ""}…` : "";
+}
+function renderMast() {
+  const { a, d } = lastAnalysis, s = a.settings, fin = a.fin, empty = isEmpty() || a.composite === null;
+  $("#btn-report").disabled = $("#btn-save").disabled = $("#btn-save-team").disabled = isEmpty();
+  if (empty) { $("#mast-score").innerHTML = `<p class="note" id="busy"></p>`; return renderBusy(); }
+  const top = fin ? fin.priceFor(s.targetReturnPct) : null, price = Number(d.entryPrice) || null;
+  const med = (id) => { const c = comparePeers({}, peerPool(project.id)).find((x) => x.id === id); return c && c.n >= 3 ? c.median : null; };
+  const pc = med("costPerMW"), pp = med("plf");
+  const k = [
+    ["Cost per MW", a.derived.costPerMW !== null ? `Rs ${f1(a.derived.costPerMW)} cr` : "–", pc ? `peers ${f1(pc)}` : ""],
+    ["Load factor", a.derived.plf !== null ? `${f1(a.derived.plf, 0)}%` : "–", pp ? `peers ${f1(pp, 0)}%` : ""],
+    ["Equity IRR", fin ? `${f1(fin.equityIRR)}%` : "–", fin ? `yours ${f1(fin.investorIRR)}% at Rs ${f1(price || fin.face, 0)}` : "needs cost and energy"],
+    ["Lowest DSCR", fin ? `${f1(fin.minDSCR, 2)}x` : "–", fin ? (fin.minDSCR < 1.2 ? "below the 1.2x comfort level" : "above the 1.2x comfort level") : ""],
+    ["Pay no more than", top !== null ? `Rs ${f1(top, 0)}` : "–", `a share, for ${s.targetReturnPct}% a year`],
+  ];
+  $("#mast-score").innerHTML = `<div class="mast-grid">
+    <div class="mast-verdict"><div class="score ${a.verdict.tone}">${a.composite}</div><div class="mast-v"><span class="verdict ${a.verdict.tone}">${esc(a.verdict.label)}</span>${scoreTrack(a.composite, s, 330)}</div></div>
+    <dl class="kpis">${k.map(([l, v, n]) => `<div><dt>${l}</dt><dd>${v}</dd><dd class="note">${n}</dd></div>`).join("")}</dl></div>
+    ${a.dataIssues?.length ? `<div class="ko"><strong>These figures cannot all be right.</strong><ul>${a.dataIssues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    ${a.knockouts.length ? `<div class="ko"><strong>Not investable, whatever the score.</strong><ul>${a.knockouts.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    <p class="note" id="busy"></p>`;
+  renderBusy();
 }
 
 function snapshotHtml() {
@@ -572,14 +626,14 @@ function snapshotHtml() {
 }
 function renderSnapshot() {
   const { a, d } = lastAnalysis;
-  const ready = a.composite !== null && (d.mw || d.name);
+  const ready = resultTab === "overview" && !isEmpty() && a.composite !== null && (d.mw || d.name);
   $("#snapshot-card-wrap").hidden = !ready;
   if (ready) $("#snapshot-slot").innerHTML = snapshotHtml();
 }
 
 function listHtml(items, kind) {
   if (!items.length) return `<li class="muted">None identified.</li>`;
-  return items.map((x) => `<li class="${x.severity || ""}"><b>${esc(x.label)}${x.severity === "high" && kind === "flags" ? `<span class="sev">high</span>` : ""}</b>${esc(x.text)} <span class="val">${x.fromEvidence ? `— ${esc(x.source)}` : `· ${esc(x.value)} · ${PILLAR_LABEL[x.pillar]}`}</span></li>`).join("");
+  return items.map((x) => `<li class="${x.severity || ""}"><b>${esc(x.label)}${x.severity === "high" && kind === "flags" ? `<span class="sev">high</span>` : ""}</b>${esc(x.text)} <span class="val">${x.fromEvidence ? `Source: ${esc(x.source)}${x.count > 1 ? ` and ${x.count - 1} more` : ""}` : esc(x.value)}</span></li>`).join("");
 }
 
 function projectPeerValues(a, d) {
@@ -589,23 +643,37 @@ function projectPeerValues(a, d) {
 function renderResults() {
   const { a, d } = lastAnalysis;
   const s = a.settings;
-  const tabs = [["summary", "Summary"], ["financials", "Financials"], ["peers", "Peers"], ["evidence", `Evidence (${allEvidence().length})`], ["assumptions", "Assumptions"]];
+  const n = uniqueSignals();
+  const tabs = [["overview", "Overview"], ["returns", "Returns"], ["peers", "Peers"], ["evidence", `Evidence${n ? ` (${n})` : ""}`], ["data", "Sources and data"], ["assumptions", "Assumptions"]];
+  if (isEmpty()) resultTab = "data";
+  renderMast();
+  $("#project-tabs").hidden = isEmpty();
+  $("#project-tabs").innerHTML = tabs.map(([id, l]) => `<button data-rtab="${id}" class="${resultTab === id ? "active" : ""}" ${resultTab === id ? 'aria-current="page"' : ""}>${l}</button>`).join("");
+  $("#panel-data").hidden = resultTab !== "data";
+  renderSnapshot(); renderRecent();
   let body = "";
-  if (resultTab === "summary") {
-    body = `
-      <div class="hero"><div class="score">${a.composite ?? "—"}<small>/100</small></div>
-        <div><span class="verdict ${a.verdict.tone}">${esc(a.verdict.label)}</span>
-        <div class="muted small" style="margin-top:4px">Investable from <b>${s.investableCutoff}</b> · data completeness ${a.completeness}%${a.completeness < s.minCompleteness ? ` (needs ${s.minCompleteness}%)` : ""}${a.drag ? ` · pillar average ${a.baseScore}, red-flag drag −${a.drag}` : ""}</div></div></div>
-      ${scoreTrack(a.composite, s)}
-      ${a.dataIssues?.length ? `<div class="ko"><strong>Check these figures — they cannot all be right:</strong><ul>${a.dataIssues.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-      ${a.knockouts.length ? `<div class="ko"><strong>Knock-out${a.knockouts.length > 1 ? "s" : ""} — not investable whatever the score:</strong><ul>${a.knockouts.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
-      <h3>Score by pillar</h3>${pillarBars(a.pillars, s.investableCutoff)}
-      <div class="lists">
-        <div class="list strengths"><h3>${ICON.up} Strengths (${a.strengths.length})</h3><ul>${listHtml(a.strengths, "strengths")}</ul></div>
-        <div class="list flags"><h3>${ICON.flag} Red flags (${a.redFlags.length})</h3><ul>${listHtml(a.redFlags, "flags")}</ul></div>
+  $("#results").hidden = resultTab === "data";
+  if (resultTab === "data") return;
+  if (resultTab === "overview") {
+    const ns = nextSteps(a, 6), profile = schemeProfile(d, chartW(1192));
+    body = a.composite === null ? `<p>There is not enough data to judge this project yet. <button class="btn primary" data-rtab="data">Add sources</button></p>` : `
+      ${profile ? `<section class="block"><h2>The scheme</h2>${profile}<p class="note">Headrace, penstock and head follow the project's own figures; the line is not to scale. Red marks a part that raises a red flag.</p></section>` : ""}
+      <div class="two">
+        <section class="block"><h2>Score by pillar</h2><p class="note">Open a pillar to see the measures behind it.</p>${pillarBars(a.pillars, s, true)}
+          ${a.drag ? `<p class="note">The pillars average ${a.baseScore}. Red flags take off another ${a.drag}, which gives ${a.composite}.</p>` : ""}</section>
+        <section class="block"><h2>What costs the score most</h2><p class="note">Points off the overall score.</p>${lostBars(a.lost)}</section>
       </div>
-      ${a.watch.length ? `<div class="list watch"><h3>${ICON.watch} Watch points (${a.watch.length})</h3><ul>${listHtml(a.watch, "watch")}</ul></div>` : ""}`;
-  } else if (resultTab === "financials") {
+      <div class="two">
+        <section class="block"><h2>Ask the promoter</h2>${ns.risks.length ? `<ol class="ask">${ns.risks.map((x) => `<li><b>${esc(x.title)}</b> <span class="note">${esc(x.value)}</span><br>${esc(x.detail)}</li>`).join("")}</ol>` : `<p class="note">No weak points need a question right now.</p>`}</section>
+        <section class="block"><h2>Still missing</h2>${ns.data.length ? `<p class="note">${a.completeness}% of the key figures are in${a.completeness < s.minCompleteness ? `; the verdict stays provisional until ${s.minCompleteness}%` : ""}. Choose one to fill it in.</p><ul class="gaps">${ns.data.map((x) => `<li><button data-field="${x.id}"><b>${esc(x.title)}</b><span class="note">${esc(x.detail)}</span></button></li>`).join("")}</ul>` : `<p class="note">All the key figures are in.</p>`}</section>
+      </div>
+      <details class="block all"><summary>All findings: ${a.strengths.length} strengths, ${a.redFlags.length} red flags, ${a.watch.length} watch points</summary>
+        <div class="lists">
+          <div class="list flags"><h3>${ICON.flag} Red flags</h3><ul>${listHtml(a.redFlags, "flags")}</ul></div>
+          <div class="list watch"><h3>${ICON.watch} Watch points</h3><ul>${listHtml(a.watch, "watch")}</ul></div>
+          <div class="list strengths"><h3>${ICON.up} Strengths</h3><ul>${listHtml(a.strengths, "strengths")}</ul></div>
+        </div></details>`;
+  } else if (resultTab === "returns") {
     const fin = a.fin;
     if (!fin && a.dataIssues?.length) body = `<div class="list flags"><h3>${ICON.flag} The figures don't fit together</h3><ul>${a.dataIssues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div><p class="muted">The financial model is switched off until this is corrected, because IRR and DSCR would be meaningless.</p>`;
     else if (!fin) body = `<p class="muted">The model needs installed capacity, annual energy and project cost.</p>`;
@@ -620,15 +688,21 @@ function renderResults() {
         ["Your IRR at entry price", f1(fin.investorIRR) + "%"], ["Project IRR", f1(fin.projectIRR) + "%"], ["Min / avg DSCR", `${f1(fin.minDSCR, 2)} / ${f1(fin.avgDSCR, 2)}x`],
         ["Equity payback", fin.payback === null ? "> licence" : f1(fin.payback) + " yrs"], ["Debt / equity", `Rs ${f1(fin.debt, 0)} / ${f1(fin.equity, 0)} cr`], ["Model life", fin.years + " yrs"],
       ];
-      body = `<div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>
-        <p class="small muted">Revenue per MW is the model's first full operating year: contract energy less the ${f1(a.settings?.energyHaircutPct ?? 5, 0)}% haircut, at the PPA dry/wet tariffs${a.derived.peakPremiumM ? " plus the peaking premium" : ""}, before escalation. The snapshot's per-MW figure uses full contract energy, so it reads slightly higher.</p>
-        ${d.claimedEquityIRR ? `<p class="small muted">Developer claims equity IRR of ${f1(d.claimedEquityIRR)}% vs ${f1(fin.equityIRR)}% modelled here.</p>` : ""}
-        <h3>Stress tests</h3><div class="table-wrap"><table><thead><tr><th>Scenario</th><th class="num">Equity IRR</th><th class="num">Your IRR</th><th class="num">Min DSCR</th><th class="num">Payback</th></tr></thead><tbody>
-        ${a.scenarios.map((x) => `<tr><td>${x.label}</td><td class="num">${f1(x.equityIRR)}%</td><td class="num">${f1(x.investorIRR)}%</td><td class="num" style="${x.minDSCR !== null && x.minDSCR < 1 ? "color:var(--crit);font-weight:700" : ""}">${f1(x.minDSCR, 2)}x</td><td class="num">${x.payback === null ? "—" : f1(x.payback) + " y"}</td></tr>`).join("")}
-        </tbody></table></div>
-        <h3>Cash flow, first 15 years (Rs crore)</h3><div class="table-wrap"><table><thead><tr><th>Yr</th><th class="num">Revenue</th><th class="num">O&amp;M+ins.</th><th class="num">Royalty</th><th class="num">EBITDA</th><th class="num">Debt service</th><th class="num">Tax</th><th class="num">DSCR</th><th class="num">To equity</th></tr></thead><tbody>
-        ${fin.rows.slice(0, 15).map((r) => `<tr><td>${r.t}</td><td class="num">${f1(r.revenue)}</td><td class="num">${f1(r.om)}</td><td class="num">${f1(r.royalty)}</td><td class="num">${f1(r.ebitda)}</td><td class="num">${f1(r.ds)}</td><td class="num">${f1(r.tax)}</td><td class="num">${r.dscr === null ? "—" : f1(r.dscr, 2)}</td><td class="num">${f1(r.equityCF)}</td></tr>`).join("")}
-        </tbody></table></div>`;
+      const entry = Number(d.entryPrice) || fin.face, guide = priceGuide(fin), exit = exitTable(fin, entry, a.derived.yearsToLiquidity);
+      body = `<div class="two wide-l">
+        <section class="block"><h2>What if</h2><p class="note">Move a slider to see your return. Nothing here is saved or changes the score.</p>${whatIfHtml(d, fin)}</section>
+        <section class="block"><h2>What the shares are worth</h2>
+          <p class="note">Highest price that still earns each return from modelled dividends alone, never reselling. Face value is Rs ${f1(fin.face, 0)}.</p>
+          <table class="plain"><thead><tr><th>Return you want</th><th class="num">Pay no more than</th></tr></thead><tbody>${guide.map((x) => `<tr class="${x.target === s.targetReturnPct ? "hit" : ""}"><td>${x.target}% a year</td><td class="num"><b>Rs ${f1(x.price, 0)}</b></td></tr>`).join("")}</tbody></table>
+          ${exit.length ? `<h3>If you sell once the lock-in ends</h3><p class="note">About ${f1(a.derived.yearsToLiquidity)} years from now, buying at Rs ${f1(entry, 0)}. The market prices are examples, not a forecast.</p>
+          <table class="plain"><thead><tr><th>Market price then</th><th class="num">Your return</th></tr></thead><tbody>${exit.map((x) => `<tr><td>Rs ${f1(x.price, 0)}</td><td class="num"><b>${x.irr === null ? "–" : f1(x.irr) + "% a year"}</b></td></tr>`).join("")}</tbody></table>` : ""}</section></div>
+        <section class="block"><h2>Stress tests</h2><p class="note">Your return at Rs ${f1(entry, 0)} a share, with the lowest DSCR on the right. The line marks your ${s.targetReturnPct}% target.</p>${stressBars(a.scenarios, s.targetReturnPct)}</section>
+        <section class="block"><h2>Cash each year</h2><p class="note legend"><i style="background:var(--blue)"></i> To the bank <i style="background:var(--water)"></i> To shareholders <i style="background:var(--red)"></i> Shortfall. Rs crore, by year from COD${fin.elapsed >= 1 ? "; faded years have passed" : ""}.</p>${cashChart(fin.rows, fin.elapsed, chartW(1192))}
+          <details><summary>Show the figures</summary><div class="table-wrap"><table><thead><tr><th>Year</th><th class="num">Revenue</th><th class="num">O&amp;M and insurance</th><th class="num">Royalty</th><th class="num">EBITDA</th><th class="num">Debt service</th><th class="num">Tax</th><th class="num">DSCR</th><th class="num">To equity</th></tr></thead><tbody>
+          ${fin.rows.map((r) => `<tr><td>${r.t}</td><td class="num">${f1(r.revenue)}</td><td class="num">${f1(r.om)}</td><td class="num">${f1(r.royalty)}</td><td class="num">${f1(r.ebitda)}</td><td class="num">${f1(r.ds)}</td><td class="num">${f1(r.tax)}</td><td class="num">${r.dscr === null ? "–" : f1(r.dscr, 2)}</td><td class="num">${f1(r.equityCF)}</td></tr>`).join("")}</tbody></table></div></details></section>
+        <section class="block"><h2>Key figures</h2><dl class="facts">${tiles.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+        <p class="note">Revenue per MW is the model's first full year: contract energy less the ${f1(s.energyHaircutPct, 0)}% haircut, at the PPA tariffs${a.derived.peakPremiumM ? " plus the peaking premium" : ""}, before escalation. The snapshot uses full contract energy, so it reads slightly higher.</p>
+        ${d.claimedEquityIRR ? `<p class="note">The developer claims an equity IRR of ${f1(d.claimedEquityIRR)}%; the model gives ${f1(fin.equityIRR)}%.</p>` : ""}</section>`;
     }
   } else if (resultTab === "peers") {
     const pool = peerPool(project.id);
@@ -640,7 +714,7 @@ function renderResults() {
         <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="peer-same" ${peerOpts.sameTypeOnly ? "checked" : ""} style="width:auto"> Same type only (${esc(d.type || "ROR")})</label>
         <label style="display:flex;gap:6px;align-items:center">Peers from year <select id="peer-year" style="width:auto"><option value="">any</option>${[2018, 2020, 2022, 2024, 2025, 2026].map((y) => `<option ${String(peerOpts.minYear) === String(y) ? "selected" : ""}>${y}</option>`).join("")}</select></label></div>
       ${avgPct !== null ? `<p>On average this project is <b>better than ${avgPct}%</b> of peers across ${withPct.length} comparable measures.</p>` : `<p class="muted small">Need at least 3 peers with data on a measure to rank it.</p>`}
-      ${cmp.filter((c) => c.n > 0).map((c) => `<div class="peer-dim"><div class="head"><span><b>${c.label}</b> <span class="muted">· ${c.n} peers${c.median !== null ? ` · median ${f1(c.median)}${c.unit}` : ""}</span></span>${c.percentile !== null ? `<span class="pct ${c.percentile >= 60 ? "good" : c.percentile <= 35 ? "bad" : ""}">better than ${c.percentile}%</span>` : ""}</div>${peerStrip(c, d.name)}</div>`).join("")}
+      <div class="peer-grid">${cmp.filter((c) => c.n > 0).map((c) => `<div class="peer-dim"><div class="head"><span><b>${c.label}</b> <span class="muted">${c.n} peers${c.median !== null ? `, median ${f1(c.median)}${c.unit}` : ""}</span></span>${c.percentile !== null ? `<span class="pct ${c.percentile >= 60 ? "good" : c.percentile <= 35 ? "bad" : ""}">better than ${c.percentile}%</span>` : ""}</div>${peerStrip(c, d.name)}</div>`).join("")}</div>
       <h3>Closest peers by size</h3><div class="table-wrap"><table><thead><tr><th>Project</th><th class="num">MW</th><th>Type</th><th>District</th><th class="num">Cost/MW</th><th class="num">PLF</th><th>Year</th></tr></thead><tbody>
       ${near.map((p) => `<tr><td>${p.source && p.source !== "Library" ? `<a href="${esc(p.source)}" target="_blank" rel="noopener">${esc(p.name)}</a>` : esc(p.name)}</td><td class="num">${f1(p.mw)}</td><td>${esc(p.type || "—")}</td><td>${esc(p.district || "—")}</td><td class="num">${f1(p.costPerMW)}</td><td class="num">${p.plf ? f1(p.plf) + "%" : "—"}</td><td>${p.year || "—"}</td></tr>`).join("")}
       </tbody></table></div>${cmp.some((c) => c.n === 0) ? `<p class="small muted">No peer data yet for: ${cmp.filter((c) => c.n === 0).map((c) => c.label).join(", ")} — these fill in as you save analyses to the library.</p>` : ""}<p class="small muted">Older projects were built when costs were lower — use “Peers from year” for a like-for-like view.</p>`;
@@ -655,10 +729,49 @@ function renderResults() {
       <li>Tariff escalation ${s.escalationPct}% of base rate a year for ${s.escalationCount} years; check the project's PPA.</li>
       <li>O&amp;M ${s.omPct}% of cost rising ${s.omEscalationPct}%/yr, insurance ${s.insurancePct}%; royalty Rs ${s.royaltyCapEarly}/kW + ${s.royaltyEnergyEarlyPct}% of revenue for ${s.royaltyStepYear} years, then Rs ${s.royaltyCapLate}/kW + ${s.royaltyEnergyLatePct}%.</li>
       <li>Income tax ${s.taxRatePct}% with ${s.taxHolidayFull} years full and ${s.taxHolidayHalf} years 50% holiday from COD — confirm eligibility for this project's dates.</li>
-      <li>Equity is treated as invested at COD (construction phasing ignored), so IRRs are slightly flattering; the project transfers to the state at licence expiry with no terminal value.</li></ul>
-      <p class="small">Change any of these in <a href="#" data-goto="method">Method &amp; settings</a>.</p>`;
+      <li>The project's own equity IRR spreads the equity over ${s.constructionYears} construction years. Your return instead has you paying the full price today.</li>
+      <li>The plant passes to the state when the licence expires, with no terminal value.</li></ul>
+      <p class="small">Change any of these in <a href="#" data-goto="method">Settings</a>.</p>`;
   }
-  $("#results").innerHTML = `<div class="section-tabs" role="tablist">${tabs.map(([id, l]) => `<button data-rtab="${id}" class="${resultTab === id ? "active" : ""}">${l}</button>`).join("")}</div>${body}`;
+  $("#results").innerHTML = body;
+  if (resultTab === "returns") updateWhatIf();
+}
+
+const chartW = (max) => Math.max(340, Math.min(max, ($("#view-analyse .wrap:last-child")?.clientWidth || innerWidth) - (innerWidth < 700 ? 32 : 48)));
+const uniqueSignals = () => new Set(allEvidence().map((e) => [e.kind, e.pillar, e.label].join("|"))).size;
+
+function renderRecent() {
+  const el = $("#recent");
+  if (!isEmpty() || !library.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `<h3>Or open a saved analysis</h3><ul class="gaps">${library.slice(0, 6).map((r) => `<li><button type="button" data-open="${r.id}"><b>${esc(r.data?.name || r.data?.company || "Untitled")}</b><span class="note">${r.data?.mw ? `${f1(r.data.mw)} MW, ` : ""}score ${analyseRecord(r).composite ?? "–"}</span></button></li>`).join("")}</ul>`;
+}
+
+// what-if sliders: [key, label, min, max, step, text]
+const WI = [
+  ["price", "Price per share", 50, 500, 5, (v) => `Rs ${v}`],
+  ["energy", "Energy", -30, 10, 1, (v) => (v ? `${v > 0 ? "+" : "−"}${Math.abs(v)}%` : "as contracted")],
+  ["cost", "Project cost", -10, 40, 1, (v) => (v ? `${v > 0 ? "+" : "−"}${Math.abs(v)}%` : "as reported")],
+  ["interest", "Interest rate", -2, 5, 0.25, null],
+  ["delay", "COD delay", 0, 4, 1, (v) => (v ? `${v} year${v > 1 ? "s" : ""}` : "none")],
+];
+const wiStart = (d, fin) => ({ price: Number(d.entryPrice) || fin.face, energy: 0, cost: 0, interest: 0, delay: 0 });
+function wiText(k, v, d) { return k === "interest" ? `${f1((Number(d.interestPct) || settings.defaultInterestPct) + v, 2)}%` : WI.find((x) => x[0] === k)[5](v); }
+function whatIfHtml(d, fin) {
+  whatIf = whatIf?.id === project.id ? whatIf : { id: project.id, ...wiStart(d, fin) };
+  return `<div class="wi">${WI.filter(([k]) => d.stage !== "operating" || !["cost", "delay"].includes(k)).map(([k, l, lo, hi, st]) => `<label><span>${l}</span><output id="wo-${k}">${wiText(k, whatIf[k], d)}</output><input type="range" data-wi="${k}" min="${lo}" max="${Math.max(hi, k === "price" ? whatIf.price * 2 : hi)}" step="${st}" value="${whatIf[k]}"></label>`).join("")}</div><div id="wi-out" aria-live="polite"></div><button class="btn small" id="wi-reset">Reset sliders</button>`;
+}
+function updateWhatIf() {
+  const el = $("#wi-out"); if (!el) return;
+  const { a, d } = lastAnalysis, s = a.settings, w = whatIf;
+  const m = model(d, s, { energyAdd: w.energy / 100, costAdd: w.cost / 100, interestAdd: w.interest, delayYears: w.delay, entryMult: w.price / a.fin.face });
+  const base = a.fin.investorIRR, ok = m.investorIRR !== null && m.investorIRR >= s.targetReturnPct;
+  el.innerHTML = `<div class="wi-main ${ok ? "good" : "critical"}"><b>${f1(m.investorIRR)}%</b><span>your return a year, ${ok ? "above" : "below"} your ${s.targetReturnPct}% target<br><span class="note">${f1(base)}% before any change</span></span></div>
+    <dl class="wi-sub"><div><dt>Lowest DSCR</dt><dd class="${m.minDSCR < 1 ? "low" : ""}">${f1(m.minDSCR, 2)}x</dd></div><div><dt>Pay no more than</dt><dd>Rs ${f1(m.priceFor(s.targetReturnPct), 0)}</dd></div><div><dt>Equity payback from COD</dt><dd>${m.payback === null ? "never" : f1(m.payback) + " yrs"}</dd></div></dl>`;
+}
+function goToField(id) {
+  const f = FIELD_MAP[id]; if (!f) return;
+  openSections.add(f.section); resultTab = "data"; renderForm(); renderResults();
+  const el = $(`#f-${id}`); el?.scrollIntoView({ block: "center" }); el?.focus();
 }
 
 // ------------------------------------------------------------------ library
@@ -677,14 +790,14 @@ function saveToLibrary() {
   toast("Saved to this browser's library.");
 }
 async function saveToTeam() {
-  if (!teamKey) { toast("Add the team key in Method & settings first."); return; }
+  if (!teamKey) { toast("Add the team key in Settings first."); return; }
   try {
     await apiPost({ action: "library", op: "save", key: teamKey, record: libraryRecord() });
     toast("Saved to the team library.");
   } catch (e) { toast(e.message, 5000); }
 }
 async function loadTeam() {
-  if (!teamKey) return toast("Add the team key in Method & settings first.");
+  if (!teamKey) return toast("Add the team key in Settings first.");
   try {
     const j = await apiPost({ action: "library", op: "list", key: teamKey });
     teamItems = j.items.map((x) => ({ ...x, team: true }));
@@ -692,7 +805,8 @@ async function loadTeam() {
   } catch (e) { toast(e.message, 5000); }
 }
 function openRecord(rec) {
-  project = { id: rec.id, manual: rec.manual || {}, docs: rec.docs || [], evidenceState: rec.evidenceState || {} };
+  project = dropDuplicateDocs({ id: rec.id, manual: rec.manual || {}, docs: rec.docs || [], evidenceState: rec.evidenceState || {} });
+  resultTab = "overview"; whatIf = null;
   docText.clear(); pdfBytes.clear();
   persistDraft(); switchView("analyse"); afterSourcesChange();
   refreshIpo();
@@ -702,13 +816,13 @@ function renderLibrary() {
   const rows = [...library, ...teamItems.filter((t) => !library.some((l) => l.id === t.id))];
   if (!rows.length) { $("#library-table").innerHTML = `<p class="muted">Nothing saved yet. Analyse a project and press “Save to library”.</p>`; $("#compare-card").hidden = true; return; }
   const scored = rows.map((r) => ({ r, a: analyseRecord(r) }));
-  $("#library-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th></th><th>Project</th><th class="num">MW</th><th>Type</th><th>District</th><th class="num">Score</th><th>Verdict</th><th class="num">Cost/MW</th><th class="num">PLF</th><th class="num">Equity IRR</th><th>Saved</th><th></th></tr></thead><tbody>
+  $("#library-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th></th><th>Project</th><th class="num">MW</th><th>Type</th><th>District</th><th>Score</th><th>Verdict</th><th class="num">Cost per MW</th><th class="num">Load factor</th><th class="num">Equity IRR</th><th class="num">Pay up to</th><th>IPO</th><th>Saved</th><th></th></tr></thead><tbody>
     ${scored.sort((x, y) => (y.a.composite ?? -1) - (x.a.composite ?? -1)).map(({ r, a }) => `<tr><td><input type="checkbox" data-sel="${r.id}" ${selected.has(r.id) ? "checked" : ""} style="width:auto" aria-label="Select for comparison"></td>
-      <td><b>${esc(r.data?.name || "Untitled")}</b>${r.team ? ` <span class="pill">team</span>` : ""}</td><td class="num">${f1(r.data?.mw)}</td><td>${esc(r.data?.type || "")}</td><td>${esc(r.data?.district || "")}</td>
-      <td class="num"><b>${a.composite ?? "—"}</b></td><td><span class="verdict ${a.verdict.tone}" style="font-size:.76rem;padding:2px 8px">${esc(a.verdict.label)}</span></td>
-      <td class="num">${f1(a.derived.costPerMW)}</td><td class="num">${a.derived.plf ? f1(a.derived.plf) + "%" : "—"}</td><td class="num">${a.fin ? f1(a.fin.equityIRR) + "%" : "—"}</td>
-      <td class="small">${(r.savedAt || "").slice(0, 10)}</td><td style="white-space:nowrap"><button class="btn small" data-open="${r.id}">Open</button> ${r.team ? `<button class="btn small" data-tdel="${r.id}" aria-label="Delete from team library">✕</button>` : `<button class="btn small" data-del="${r.id}" aria-label="Delete">✕</button>`}</td></tr>`).join("")}
-  </tbody></table></div><p class="small muted">Scores are recalculated with the current settings.</p>`;
+      <td><button class="linkish" data-open="${r.id}">${esc(r.data?.name || r.data?.company || "Untitled")}</button>${r.team ? ` <span class="pill">team</span>` : ""}</td><td class="num">${f1(r.data?.mw)}</td><td>${esc(r.data?.type || "")}</td><td>${esc(r.data?.district || "")}</td>
+      <td><span class="mini"><b>${a.composite ?? "–"}</b><span><i class="${a.verdict.tone}" style="width:${a.composite ?? 0}%"></i></span></span></td><td><span class="verdict ${a.verdict.tone}" style="font-size:.86rem;white-space:nowrap" title="${esc(a.verdict.label)}">${esc(a.verdict.label.replace(/ — .*| \(.*/, "") + (a.verdict.code === "strong" ? ", strong" : ""))}</span></td>
+      <td class="num">${f1(a.derived.costPerMW)}</td><td class="num">${a.derived.plf ? f1(a.derived.plf) + "%" : "—"}</td><td class="num">${a.fin ? f1(a.fin.equityIRR) + "%" : "—"}</td><td class="num">${a.fin ? "Rs " + f1(a.fin.priceFor(settings.targetReturnPct), 0) : "—"}</td><td class="small">${{ listed: "Listed", not_yet: "Not applied" }[r.data?.ipoStatus] || (r.data?.ipoStage === "approved" ? "Approved" : r.data?.ipoStage ? `Stage ${r.data.ipoStage}` : "—")}</td>
+      <td class="small" style="white-space:nowrap">${r.savedAt ? new Date(r.savedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : ""}</td><td>${r.team ? `<button class="btn small" data-tdel="${r.id}" aria-label="Delete from team library">✕</button>` : `<button class="btn small" data-del="${r.id}" aria-label="Delete">✕</button>`}</td></tr>`).join("")}
+  </tbody></table></div><p class="small muted">Scores use the current settings. “Pay up to” is the highest share price that still earns ${settings.targetReturnPct}% a year from modelled dividends.</p>`;
   renderCompare(rows);
 }
 function renderCompare(rows) {
@@ -718,8 +832,8 @@ function renderCompare(rows) {
   const as = pick.map((r) => ({ r, a: analyseRecord(r) }));
   const line = (label, fn) => `<tr><th>${label}</th>${as.map(fn).join("")}</tr>`;
   const best = (vals, hi = true) => { const v = vals.filter((x) => x !== null && isFinite(x)); return v.length ? (hi ? Math.max(...v) : Math.min(...v)) : null; };
-  const cell = (v, b, fmt) => `<td class="num" style="${v !== null && v === b ? "font-weight:700;color:var(--good)" : ""}">${fmt(v)}</td>`;
-  const metricRow = (label, get, hi, fmt) => { const vals = as.map(get); const b = best(vals, hi); return `<tr><th>${label}</th>${vals.map((v) => cell(v, b, fmt)).join("")}</tr>`; };
+  const cell = (v, b, fmt) => `<td style="${v !== null && v === b ? "font-weight:700;color:var(--good)" : ""}">${fmt(v)}</td>`;
+  const metricRow = (label, get, hi, fmt) => { const vals = as.map(get); const b = hi === null ? NaN : best(vals, hi); return `<tr><th>${label}</th>${vals.map((v) => cell(v, b, fmt)).join("")}</tr>`; };
   $("#compare").innerHTML = `<div class="table-wrap"><table><thead><tr><th></th>${as.map(({ r }) => `<th>${esc(r.data?.name || "Untitled")}</th>`).join("")}</tr></thead><tbody>
     ${metricRow("Score", (x) => x.a.composite, true, (v) => (v ?? "—"))}
     ${line("Verdict", (x) => `<td><span class="verdict ${x.a.verdict.tone}" style="font-size:.76rem;padding:2px 8px">${esc(x.a.verdict.label)}</span></td>`)}
@@ -729,6 +843,7 @@ function renderCompare(rows) {
     ${metricRow("PLF %", (x) => x.a.derived.plf, true, f1)}
     ${metricRow("Dry share %", (x) => x.a.derived.dryShare, true, f1)}
     ${metricRow("Equity IRR %", (x) => x.a.fin?.equityIRR ?? null, true, f1)}
+    ${metricRow(`Pay up to, for ${settings.targetReturnPct}% (Rs)`, (x) => (x.a.fin ? Math.round(x.a.fin.priceFor(settings.targetReturnPct)) : null), true, (v) => f1(v, 0))}
     ${metricRow("Min DSCR", (x) => x.a.fin?.minDSCR ?? null, true, (v) => f1(v, 2))}
     ${line("Top red flags", (x) => `<td class="small">${x.a.knockouts.map((k) => `<div style="color:var(--crit)">KO: ${esc(k)}</div>`).join("")}${x.a.redFlags.slice(0, 3).map((f) => `<div>• ${esc(f.label)}</div>`).join("") || "—"}</td>`)}
     ${line("Top strengths", (x) => `<td class="small">${x.a.strengths.slice(0, 3).map((f) => `<div>• ${esc(f.label)}</div>`).join("") || "—"}</td>`)}
@@ -760,7 +875,7 @@ function renderMethod() {
       <p class="small"><b>Knock-outs</b> override the score: any one makes a project not investable. The verdict is also marked provisional when fewer than ${s.minCompleteness}% of key inputs are known.</p>
       <p class="small"><b>Red flag</b> = indicator scoring 35 or less · <b>Watch</b> = 36–59 · <b>Strength</b> = 75 or more.</p>
     </article>
-    <article class="card"><h2>Verdict bands</h2>${num("investableCutoff", "Investable from")}${num("strongCutoff", "Strong from")}${num("conditionalCutoff", "Conditional from")}${num("minCompleteness", "Minimum data completeness %")}
+    <article class="card"><h2>Verdict bands</h2>${num("investableCutoff", "Investable from")}${num("strongCutoff", "Strong from")}${num("conditionalCutoff", "Conditional from")}${num("minCompleteness", "Minimum data completeness %")}${num("targetReturnPct", "Return you want, % a year")}
       <h3>Knock-outs</h3>${Object.entries(ko).map(([k, l]) => `<div class="setting check"><input type="checkbox" id="ko-${k}" data-ko="${k}" ${s.knockouts[k] ? "checked" : ""}><label for="ko-${k}">${l}</label></div>`).join("")}</article>
     <article class="card"><h2>Pillar weights (%)</h2>${PILLARS.map((p) => `<div class="setting"><label for="w-${p.id}">${p.label}<div class="muted small">${p.blurb}</div></label><input type="number" id="w-${p.id}" data-weight="${p.id}" value="${s.pillarWeights[p.id]}"></div>`).join("")}
       <p class="small muted">Total: ${Object.values(s.pillarWeights).reduce((a, b) => a + Number(b), 0)} (weights are normalised, so they need not add to 100).</p></article>
@@ -825,23 +940,32 @@ function bind() {
     if (t.dataset.ocr) runOcr(t.dataset.ocr);
     if (t.dataset.ai) aiRead(t.dataset.ai);
   });
-  $("#results").addEventListener("click", (e) => {
-    const t = e.target.closest("[data-rtab]"); if (t) { resultTab = t.dataset.rtab; renderResults(); }
-    const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); switchView(g.dataset.goto); }
+  $("#view-analyse").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-rtab]"); if (t) { resultTab = t.dataset.rtab; renderResults(); if (scrollY > $(".mast").offsetHeight) scrollTo({ top: $("#project-tabs").offsetTop - 60 }); return; }
+    const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); return switchView(g.dataset.goto); }
+    const f = e.target.closest("[data-field]"); if (f) return goToField(f.dataset.field);
+    const o = e.target.closest("#recent [data-open]"); if (o) return openRecord(library.find((r) => r.id === o.dataset.open));
+    if (e.target.id === "wi-reset") { whatIf = null; renderResults(); }
   });
+  $("#results").addEventListener("input", (e) => {
+    const k = e.target.dataset.wi; if (!k) return;
+    whatIf[k] = Number(e.target.value); $(`#wo-${k}`).textContent = wiText(k, whatIf[k], lastAnalysis.d); updateWhatIf();
+  });
+  $("#data-form").addEventListener("toggle", (e) => { const k = e.target.dataset?.sec; if (k) openSections[e.target.open ? "add" : "delete"](k); }, true);
+  let lastW = innerWidth;
+  addEventListener("resize", debounce(() => { if (innerWidth !== lastW) { lastW = innerWidth; if (resultTab !== "data") renderResults(); } }, 200));
   $("#results").addEventListener("change", (e) => {
     if (e.target.dataset.ev) { project.evidenceState[e.target.dataset.ev] = e.target.checked; persistDraft(); recompute(); }
     if (e.target.id === "peer-same") { peerOpts.sameTypeOnly = e.target.checked; renderResults(); }
     if (e.target.id === "peer-year") { peerOpts.minYear = e.target.value; renderResults(); }
   });
-  $("#btn-new").addEventListener("click", () => { if (project.docs.length || Object.keys(project.manual).length) if (!confirm("Start a new analysis? Unsaved changes to the current one will be lost.")) return; project = blankProject(); docText.clear(); pdfBytes.clear(); afterSourcesChange(); });
+  $("#btn-new").addEventListener("click", () => { if (project.docs.length || Object.keys(project.manual).length) if (!confirm("Start a new analysis? Unsaved changes to the current one will be lost.")) return; project = blankProject(); whatIf = null; resultTab = "data"; docText.clear(); pdfBytes.clear(); afterSourcesChange(); });
   $("#btn-save").addEventListener("click", saveToLibrary);
   $("#btn-snapshot-png").addEventListener("click", async () => {
     const d = effectiveData();
     try { toast("Preparing image…"); await snapshotPng($("#snapshot-card"), `${(d.company || d.name || "project").replace(/[^A-Za-z0-9 _.-]/g, "").trim() || "project"} snapshot.png`); }
     catch (e) { toast(e.message, 4000); }
   });
-  $("#btn-snapshot-hide").addEventListener("click", () => { const c = $("#snapshot-slot"); c.hidden = !c.hidden; $("#btn-snapshot-hide").textContent = c.hidden ? "Show" : "Hide"; });
   $("#btn-save-team").addEventListener("click", saveToTeam);
   $("#btn-report").addEventListener("click", () => {
     const { a, d } = lastAnalysis;
