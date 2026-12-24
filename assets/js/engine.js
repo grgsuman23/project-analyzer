@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=54";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=55";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;
@@ -422,6 +422,15 @@ export function dataIssues(d) {
   return out;
 }
 
+// Figures that are possible but unusually favourable: the returns are only as good as these inputs.
+export function cautions(d, dv, fin) {
+  const why = [];
+  if (dv.costPerMW !== null && dv.costPerMW < 15) why.push(`cost of Rs ${r1(dv.costPerMW)} crore per MW is well below most peers`);
+  if (dv.plf !== null && dv.plf > 75) why.push(`load factor of ${Math.round(dv.plf)}% is very high`);
+  if (fin && fin.equityIRR > 30) why.push(`the modelled equity IRR of ${Math.round(fin.equityIRR)}% is far above the usual 12–20%`);
+  return why;
+}
+
 // The inputs that matter most. A plant already running is judged on its operating date and output, not on its RCOD,
 // financial closure or substation.
 export function coreFields(d) {
@@ -502,7 +511,7 @@ export function analyse(d, settingsIn, evidence = []) {
     return { ...sc, equityIRR: r1(m.equityIRR), investorIRR: r1(m.investorIRR), minDSCR: r2(m.minDSCR), avgDSCR: r2(m.avgDSCR), payback: r1(m.payback) };
   }) : [];
   return {
-    settings: s, derived: dv, fin: finWithEntry, dataIssues: dataIssues(d), metrics, pillars, lost, missing: core.filter((k) => !present.includes(k)), composite, baseScore: base === null ? null : Math.round(base), drag, completeness, knockouts: ko, verdict,
+    settings: s, derived: dv, fin: finWithEntry, dataIssues: dataIssues(d), cautions: cautions(d, dv, fin), metrics, pillars, lost, missing: core.filter((k) => !present.includes(k)), composite, baseScore: base === null ? null : Math.round(base), drag, completeness, knockouts: ko, verdict,
     strengths, redFlags, watch, scenarios,
     assumptions: [...dv.assumptions, ...(fin ? fin.notes : ["Financial model needs capacity, annual energy and project cost."])],
   };

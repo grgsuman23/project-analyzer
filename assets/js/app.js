@@ -1,12 +1,12 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS, model, priceGuide, exitTable, coreFields } from "./engine.js?v=54";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=54";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=54";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=54";
-import { scoreTrack, pillarBars, lostBars, stressBars, cashChart, schemeProfile, peerStrip, installTooltip } from "./charts.js?v=54";
-import { nextSteps } from "./advice.js?v=54";
-import { buildReport } from "./report.js?v=54";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=54";
-import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=54";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS, model, priceGuide, exitTable, coreFields } from "./engine.js?v=55";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=55";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=55";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=55";
+import { scoreTrack, pillarBars, lostBars, stressBars, cashChart, schemeProfile, peerStrip, installTooltip } from "./charts.js?v=55";
+import { nextSteps } from "./advice.js?v=55";
+import { buildReport } from "./report.js?v=55";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=55";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=55";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -614,6 +614,7 @@ function renderMast() {
     <dl class="kpis">${k.map(([l, v, n]) => `<div><dt>${l}</dt><dd>${v}</dd><dd class="note">${n}</dd></div>`).join("")}</dl></div>
     ${a.dataIssues?.length ? `<div class="ko"><strong>These figures cannot all be right.</strong><ul>${a.dataIssues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     ${a.knockouts.length ? `<div class="ko"><strong>Not investable, whatever the score.</strong><ul>${a.knockouts.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    ${a.cautions.length ? `<div class="ko caution"><strong>Looks too good: verify before relying on the return.</strong> ${esc(a.cautions.join("; ").replace(/^./, (c) => c.toUpperCase()))}. Check the cost and energy against the PPA and the bank's appraisal, not only the developer's website.</div>` : ""}
     <p class="note" id="busy"></p>`;
   renderBusy();
 }

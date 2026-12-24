@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analyse, irrAt, model, priceGuide, exitTable, mergeSettings, uniqueEvidence, coreFields } from "../assets/js/engine.js";
+import { extractFields } from "../assets/js/extract.js";
 import { nextSteps } from "../assets/js/advice.js";
 
 const P = { name: "T", mw: 25, type: "ROR", district: "Ilam", energyGWh: 150, dryGWh: 50, costCr: 490, debtPct: 70, interestPct: 7, ppaStatus: "signed", genLicenceDate: "2018-01-01", entryPrice: 150, faceValue: 100, yearsToIPO: 1 };
@@ -44,4 +45,13 @@ test("key inputs and next steps fit the stage", () => {
   const a = analyse({ ...P, stage: "construction", rating: "[ICRANP-IR] B" }, {}), n = nextSteps(a);
   assert.ok(n.data.some((x) => x.id === "rcod")); assert.ok(n.risks.some((x) => x.id === "rating"));
   assert.ok(a.lost.every((x, i) => !i || a.lost[i - 1].points >= x.points));
+});
+test("figures that look too good are flagged for checking, ordinary ones are not", () => {
+  const isuwa = analyse({ mw: 97.2, type: "PROR", energyGWh: 674.3, dryGWh: 262.54, costCr: 1339, peakingHours: 6 }, {});
+  assert.equal(isuwa.cautions.length, 3);
+  assert.equal(analyse(P, {}).cautions.length, 0);
+});
+test("a company called Snow Rivers Limited is not a river", () => {
+  assert.equal(extractFields("combining the energy from Snow Rivers Limited's operational 13.5 MW plant", "x").river, undefined);
+  assert.equal(extractFields("The plant uses water of the Isuwa Khola in Sankhuwasabha", "x").river.value, "Isuwa Khola");
 });

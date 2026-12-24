@@ -1,5 +1,5 @@
 // What to do next: the missing inputs that matter most, and what to ask for on each red flag.
-import { FIELD_MAP } from "./fields.js?v=54";
+import { FIELD_MAP } from "./fields.js?v=55";
 
 const ASK = {
   mw: ["Confirm the installed capacity", "Generation licence"],

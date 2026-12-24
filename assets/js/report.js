@@ -1,8 +1,8 @@
 // Printable client report (Samvardhan branding). Rendered into #report and printed / saved as PDF.
-import { scoreTrack, pillarBars, peerStrip } from "./charts.js?v=54";
-import { priceGuide } from "./engine.js?v=54";
-import { nextSteps } from "./advice.js?v=54";
-import { PILLARS } from "./benchmarks.js?v=54";
+import { scoreTrack, pillarBars, peerStrip } from "./charts.js?v=55";
+import { priceGuide } from "./engine.js?v=55";
+import { nextSteps } from "./advice.js?v=55";
+import { PILLARS } from "./benchmarks.js?v=55";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const f1 = (v, dp = 1) => (v === null || v === undefined || v === "" || !isFinite(v) ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: dp }));
@@ -28,6 +28,7 @@ export function buildReport({ a, d, peers, docs, evidence }) {
   <div style="margin:6px 0 4px;display:flex;gap:14px;align-items:center"><div style="font-size:26pt;font-weight:800">${a.composite ?? "—"}<span style="font-size:11pt;color:#666">/100</span></div><span class="verdict ${a.verdict.tone}">${esc(a.verdict.label)}</span><span style="font-size:9pt;color:#555">Investable from ${s.investableCutoff} · strong from ${s.strongCutoff} · data completeness ${a.completeness}%</span></div>
   ${scoreTrack(a.composite, s)}
   ${a.knockouts.length ? `<div class="ko"><strong>Knock-outs:</strong><ul>${a.knockouts.map((k) => `<li>${esc(k)}</li>`).join("")}</ul></div>` : ""}
+  ${a.cautions.length ? `<div class="ko caution"><strong>Figures to verify:</strong> ${esc(a.cautions.join("; "))}.</div>` : ""}
   <h2>Project at a glance</h2><table><tbody>${facts.map(([k, v]) => `<tr><th style="width:28%;text-transform:none">${k}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>
   <div class="avoid"><h2>Score by pillar</h2>${pillarBars(a.pillars, s)}</div>
   <div class="lists" style="display:grid;gap:12px"><div class="list flags"><h3>Red flags</h3><ul>${a.redFlags.map(item).join("") || "<li>None identified.</li>"}</ul></div>

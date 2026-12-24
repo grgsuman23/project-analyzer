@@ -74,6 +74,7 @@ main { padding-bottom: 72px; }
 .verdict.neutral { background: var(--track); color: var(--ink-2); }
 .ko { background: #fff; border-left: 4px solid var(--red); padding: 10px 14px; margin-top: 16px; font-size: .94rem; }
 .ko strong { color: var(--crit); }
+.ko.caution { border-color: #e0a23c; } .ko.caution strong { color: var(--warn); }
 .ko ul { margin: 4px 0 0; padding-left: 18px; }
 
 /* content */

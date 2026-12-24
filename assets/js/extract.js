@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=54";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=55";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -392,7 +392,7 @@ export function extractFields(rawText, source = "document") {
   const VALLEY = ["Kathmandu", "Lalitpur", "Bhaktapur"]; // head offices sit here; never a project district by count alone
   const dbest = Object.entries(dcount).filter(([k]) => !VALLEY.includes(k)).sort((a, b) => b[1] - a[1])[0];
   if (dbest) set("district", dbest[0], `Mentioned ${dbest[1]}× in ${source}`, Object.keys(dcount).length === 1 ? "medium" : "low");
-  const rv = text.match(/\b(?:on|of|from)\s+(?:the\s+)?([A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s(?:River|Khola|Nadi|Gad))/);
+  const rv = text.match(/\b(?:on|of|from)\s+(?:the\s+)?([A-Z][a-z]+(?:\s[A-Z][a-z]+)?\s(?:River|Khola|Nadi|Gad))\b(?!\s+(?:Limited|Ltd|Pvt|Private|Company|Hydro\s?power\s+(?:Limited|Ltd|Company)))/);
   if (rv) set("river", rv[1], snippetAt(text, rv.index), "medium");
 
   // cost & financing
