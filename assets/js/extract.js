@@ -1,6 +1,6 @@
 // Regex-first field extraction from prospectus / DPR / rating rationale / website text.
 // Pure functions (no DOM) so they can be unit-tested. Every hit keeps a snippet as evidence.
-import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=55";
+import { DISTRICTS, DISTRICT_ALIASES } from "./benchmarks.js?v=56";
 
 const ALL_DISTRICTS = Object.values(DISTRICTS).flat();
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -19,6 +19,7 @@ export function normalise(text) {
     // money split by the PDF: "Rs. 2, 450 Mn", "Rs. 2 48 Mn", "1, 70 0 Mn" -> "Rs. 2,450 Mn", "Rs. 248 Mn"
     .replace(/\b(Rs\.?|NPR|NRs\.?)\s*(\d[\d,]*(?:\s+[\d,]+){1,3}(?:\.\d+)?)\s*(Mn|mn|million|crore|billion|bn|arba)\b/g, (m, a, b, c) => `${a} ${b.replace(/\s+/g, "").replace(/,(?=\d{3}\b)/g, ",")} ${c}`)
     .replace(/\bdebt\s*-\s*to\s*-\s*equity\b/gi, "debt to equity") // "debt - to - equity ratio of 69 : 31"
+    .replace(/\b(equity\s+(?:ratio\s+)?(?:of\s+)?~?\s*)(\d)\s?(\d)\s*:\s*(\d)\s?(\d)\b/gi, "$1$2$3:$4$5") // "debt equity ratio of 7 5 :2 5" -> "75:25"
     .replace(/~\s?(\d)\s(\d)\s?%/g, "~$1$2%") // "~1 8 %" -> "~18%"
     .replace(/\b(project|plant|unit|year|month|share)\s+s\b/g, "$1s").replace(/\bs\s+ince\b/g, "since").replace(/\bt\s+he\b/g, "the").replace(/\bO\s+ut\b/g, "Out")
     .replace(/\bmetr\s?e\s?s\b/g, "metres").replace(/\bmet\s?ers\b/g, "meters")
@@ -333,6 +334,16 @@ export function extractFields(rawText, source = "document") {
     const m = text.match(new RegExp(GWH + String.raw`[^.]{0,80}?(during|in)\s+the\s+dry[\s-]+season`, "i"));
     if (m) set("dryGWh", toGWh(m[1], m[2]), snippetAt(text, m.index), "medium");
   }
+  // "dry energy of 56.95 MU and wet energy of 131.91 MU"
+  if (!out.dryGWh) {
+    const m = text.match(/\bdry\s+(?:season\s+)?energy\s*(?:of|is|:|-|=)?\s*~?\s*([\d,]+(?:\.\d+)?)\s*(?:MU|million\s+units)\b/i);
+    if (m) set("dryGWh", parseFloat(m[1].replace(/,/g, "")), snippetAt(text, m.index), "high");
+  }
+  // "dry to wet energy mix of ~30:70", when only the ratio is given
+  if (!out.dryGWh && out.energyGWh) {
+    const m = text.match(/\bdry\s*(?:to|:|\/|-|and)\s*wet\s+(?:season\s+)?(?:energy\s+)?(?:mix|ratio|split)\s*(?:of|is|:)?\s*~?\s*(\d{1,2}(?:\.\d+)?)\s*%?\s*[:\/]\s*(\d{1,2}(?:\.\d+)?)/i);
+    if (m && Math.abs(+m[1] + +m[2] - 100) < 1.5) set("dryGWh", Math.round(out.energyGWh.value * +m[1]) / 100, snippetAt(text, m.index), "medium");
+  }
   if (!out.dryGWh && out.energyGWh) {
     // "dry season energy is ~34% of the total" — but not "dry energy rate; ~18% of annual energy (peaking)…"
     for (const m of text.matchAll(/dry\s+(?:season\s+)?(?:energy|generation)(?!\s+(?:tariff|rate|price))([^%]{0,60}?)(\d{1,2}(?:\.\d+)?)\s*%/gi)) {
@@ -451,7 +462,7 @@ export function extractFields(rawText, source = "document") {
     else if (four) set("dryMonths", "4", snippetAt(text, four.index), "high");
     else {
       // count months from the stated season: "(Mid-December to Mid-April)" = 4; "(December to May)" = 6; "wet season (June to November)" = 6 -> dry 6
-      const sm = text.match(/\b(dry|wet)\s+season\s*\(\s*((?:mid[\s-]*)?)([A-Za-z]{3,9})\.?\s*(?:to|-|–)\s*((?:mid[\s-]*)?)([A-Za-z]{3,9})/i);
+      const sm = text.match(/\b(dry|wet)\s+season\s*(?:\(\s*|,\s*(?:from\s+)?|,?\s*(?:which\s+)?(?:extends|extending|runs|running|lasts|is)?\s*from\s+)((?:mid[\s-]*)?)([A-Za-z]{3,9})\.?\s*(?:to|-|–)\s*((?:mid[\s-]*)?)([A-Za-z]{3,9})/i);
       if (sm) {
         const idx = (w) => { const k = w.toLowerCase(); const i = MON.indexOf(k.slice(0, 3)); return i >= 0 ? i : NEP[k] ?? null; };
         const a = idx(sm[3]), b = idx(sm[5]);
@@ -586,6 +597,7 @@ export function extractFields(rawText, source = "document") {
   mm = text.match(/(?:into|entered|in)\s+hydropower\s+(?:sector\s+)?(?:in|since)\s+((?:19|20)\d{2})/i) || text.match(/hydropower\s+since\s+((?:19|20)\d{2})/i);
   if (mm) set("promoterYears", new Date().getFullYear() - +mm[1], snippetAt(text, mm.index), "low");
 
+  if (!out.progressPct) { const m = text.match(/(\d{1,3}(?:\.\d+)?)\s*%\s*(?:physical|financial)\s+progress/i); if (m && +m[1] <= 100) set("progressPct", parseFloat(m[1]), snippetAt(text, m.index), "medium"); }
   if (!out.stage && out.progressPct && out.progressPct.value > 0 && out.progressPct.value < 100) set("stage", "construction", out.progressPct.snippet, "low");
   if (!out.stage && out.progressPct && out.progressPct.value >= 100) set("stage", "operating", out.progressPct.snippet, "low");
 
