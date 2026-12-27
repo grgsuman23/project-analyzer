@@ -1,5 +1,5 @@
 // Scoring engine + financial model. Pure functions, no DOM: unit-tested in tests/.
-import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=57";
+import { CURVES, PILLARS, DEFAULT_SETTINGS, PEAK_RATES, ratingScore, provinceOf, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=58";
 
 const num = (v) => (v === "" || v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
 const has = (v) => num(v) !== null;
@@ -167,11 +167,12 @@ export function model(d, s, mod = {}) {
     const interest = t <= tenor ? bal * rate : 0;
     const principal = t <= tenor ? pmt - interest : 0;
     const taxRate = t <= s.taxHolidayFull ? 0 : t <= s.taxHolidayFull + s.taxHolidayHalf ? s.taxRatePct / 200 : s.taxRatePct / 100;
-    const tax = Math.max(0, ebitda - interest - dep) * taxRate;
+    const pbt = ebitda - interest - dep;
+    const tax = Math.max(0, pbt) * taxRate;
     const cfads = ebitda - tax;
     const ds = interest + principal;
     bal -= principal;
-    rows.push({ t, revenue, om, royalty, ebitda, interest, principal, tax, cfads, ds, dscr: ds > 0 ? cfads / ds : null, equityCF: cfads - ds });
+    rows.push({ t, revenue, om, royalty, ebitda, interest, principal, tax, cfads, ds, dscr: ds > 0 ? cfads / ds : null, equityCF: cfads - ds, dep, pbt, profit: pbt - tax, balance: Math.max(0, bal) });
     eqCF.push(cfads - ds);
     prCF.push(ebitda - Math.max(0, ebitda - dep) * taxRate);
   }
@@ -189,7 +190,7 @@ export function model(d, s, mod = {}) {
   const priceFor = (pct) => perShare.reduce((a, f) => a + f.c / Math.pow(1 + pct / 100, f.t), 0);
   return {
     perShare, wait, elapsed, face, priceFor,
-    years, cost, debt, equity, notes,
+    years, cost, debt, equity, notes, ratePct: rate * 100, tenor, energy: { contract: E0, dry: dryGWh, wet: wetGWh, dryRate, wetRate, premiumCr }, om1: cost * (s.omPct / 100), insurance: cost * (s.insurancePct / 100),
     rev1: rows[0].revenue, ebitda1: rows[0].ebitda,
     ebitdaMargin1: (rows[0].ebitda / rows[0].revenue) * 100,
     avgDSCR: dscrs.length ? dscrs.reduce((a, b) => a + b, 0) / dscrs.length : null,

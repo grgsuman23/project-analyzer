@@ -1,12 +1,12 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS, model, priceGuide, exitTable, coreFields } from "./engine.js?v=57";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=57";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=57";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=57";
-import { scoreTrack, pillarBars, lostBars, stressBars, cashChart, schemeProfile, peerStrip, installTooltip } from "./charts.js?v=57";
-import { nextSteps } from "./advice.js?v=57";
-import { buildReport } from "./report.js?v=57";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=57";
-import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=57";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS, model, priceGuide, exitTable, coreFields } from "./engine.js?v=58";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=58";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=58";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=58";
+import { scoreTrack, pillarBars, lostBars, stressBars, cashChart, schemeProfile, peerStrip, installTooltip } from "./charts.js?v=58";
+import { nextSteps } from "./advice.js?v=58";
+import { buildReport } from "./report.js?v=58";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=58";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=58";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -646,7 +646,7 @@ function renderResults() {
   const { a, d } = lastAnalysis;
   const s = a.settings;
   const n = uniqueSignals();
-  const tabs = [["overview", "Overview"], ["returns", "Returns"], ["peers", "Peers"], ["evidence", `Evidence${n ? ` (${n})` : ""}`], ["data", "Sources and data"], ["assumptions", "Assumptions"]];
+  const tabs = [["overview", "Overview"], ["financials", "Financials"], ["returns", "Returns"], ["peers", "Peers"], ["evidence", `Evidence${n ? ` (${n})` : ""}`], ["data", "Sources and data"], ["assumptions", "Assumptions"]];
   if (isEmpty()) resultTab = "data";
   renderMast();
   $("#project-tabs").hidden = isEmpty();
@@ -675,21 +675,11 @@ function renderResults() {
           <div class="list watch"><h3>${ICON.watch} Watch points</h3><ul>${listHtml(a.watch, "watch")}</ul></div>
           <div class="list strengths"><h3>${ICON.up} Strengths</h3><ul>${listHtml(a.strengths, "strengths")}</ul></div>
         </div></details>`;
-  } else if (resultTab === "returns") {
+  } else if (resultTab === "financials" || resultTab === "returns") {
     const fin = a.fin;
-    if (!fin && a.dataIssues?.length) body = `<div class="list flags"><h3>${ICON.flag} The figures don't fit together</h3><ul>${a.dataIssues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div><p class="muted">The financial model is switched off until this is corrected, because IRR and DSCR would be meaningless.</p>`;
-    else if (!fin) body = `<p class="muted">The model needs installed capacity, annual energy and project cost.</p>`;
+    if (!fin) body = noModelHtml(a, d);
+    else if (resultTab === "financials") body = financialsHtml(a, d, s, fin);
     else {
-      const mwv = Number(d.mw) || null;
-      const tiles = [
-        ["Cost per MW", `Rs ${f1(a.derived.costPerMW)} cr <span class="small muted">(NPR ${f1(a.derived.costPerMW * 10, 0)} m)</span>`],
-        ["Revenue per MW, year 1", mwv ? `NPR ${f1((fin.rev1 * 10) / mwv, 1)} m <span class="small muted">(Rs ${f1(fin.rev1 / mwv, 2)} cr)</span>` : "—"],
-        ["Revenue ÷ cost, year 1", a.derived.costPerMW && mwv ? f1((fin.rev1 / mwv / a.derived.costPerMW) * 100) + "%" : "—"],
-        ["Plant load factor", f1(a.derived.plf) + "%"], ["Dry-season share", a.derived.dryShare === null ? "—" : f1(a.derived.dryShare) + "%"],
-        ["Year-1 revenue", "Rs " + f1(fin.rev1) + " cr"], ["EBITDA margin", f1(fin.ebitdaMargin1) + "%"], ["Equity IRR", f1(fin.equityIRR) + "%"],
-        ["Your IRR at entry price", f1(fin.investorIRR) + "%"], ["Project IRR", f1(fin.projectIRR) + "%"], ["Min / avg DSCR", `${f1(fin.minDSCR, 2)} / ${f1(fin.avgDSCR, 2)}x`],
-        ["Equity payback", fin.payback === null ? "> licence" : f1(fin.payback) + " yrs"], ["Debt / equity", `Rs ${f1(fin.debt, 0)} / ${f1(fin.equity, 0)} cr`], ["Model life", fin.years + " yrs"],
-      ];
       const entry = Number(d.entryPrice) || fin.face, guide = priceGuide(fin), exit = exitTable(fin, entry, a.derived.yearsToLiquidity);
       body = `<div class="two wide-l">
         <section class="block"><h2>What if</h2><p class="note">Move a slider to see your return. Nothing here is saved or changes the score.</p>${whatIfHtml(d, fin)}</section>
@@ -698,13 +688,7 @@ function renderResults() {
           <table class="plain"><thead><tr><th>Return you want</th><th class="num">Pay no more than</th></tr></thead><tbody>${guide.map((x) => `<tr class="${x.target === s.targetReturnPct ? "hit" : ""}"><td>${x.target}% a year</td><td class="num"><b>Rs ${f1(x.price, 0)}</b></td></tr>`).join("")}</tbody></table>
           ${exit.length ? `<h3>If you sell once the lock-in ends</h3><p class="note">About ${f1(a.derived.yearsToLiquidity)} years from now, buying at Rs ${f1(entry, 0)}. The market prices are examples, not a forecast.</p>
           <table class="plain"><thead><tr><th>Market price then</th><th class="num">Your return</th></tr></thead><tbody>${exit.map((x) => `<tr><td>Rs ${f1(x.price, 0)}</td><td class="num"><b>${x.irr === null ? "–" : f1(x.irr) + "% a year"}</b></td></tr>`).join("")}</tbody></table>` : ""}</section></div>
-        <section class="block"><h2>Stress tests</h2><p class="note">Your return at Rs ${f1(entry, 0)} a share, with the lowest DSCR on the right. The line marks your ${s.targetReturnPct}% target.</p>${stressBars(a.scenarios, s.targetReturnPct)}</section>
-        <section class="block"><h2>Cash each year</h2><p class="note legend"><i style="background:var(--blue)"></i> To the bank <i style="background:var(--water)"></i> To shareholders <i style="background:var(--red)"></i> Shortfall. Rs crore, by year from COD${fin.elapsed >= 1 ? "; faded years have passed" : ""}.</p>${cashChart(fin.rows, fin.elapsed, chartW(1192))}
-          <details><summary>Show the figures</summary><div class="table-wrap"><table><thead><tr><th>Year</th><th class="num">Revenue</th><th class="num">O&amp;M and insurance</th><th class="num">Royalty</th><th class="num">EBITDA</th><th class="num">Debt service</th><th class="num">Tax</th><th class="num">DSCR</th><th class="num">To equity</th></tr></thead><tbody>
-          ${fin.rows.map((r) => `<tr><td>${r.t}</td><td class="num">${f1(r.revenue)}</td><td class="num">${f1(r.om)}</td><td class="num">${f1(r.royalty)}</td><td class="num">${f1(r.ebitda)}</td><td class="num">${f1(r.ds)}</td><td class="num">${f1(r.tax)}</td><td class="num">${r.dscr === null ? "–" : f1(r.dscr, 2)}</td><td class="num">${f1(r.equityCF)}</td></tr>`).join("")}</tbody></table></div></details></section>
-        <section class="block"><h2>Key figures</h2><dl class="facts">${tiles.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
-        <p class="note">Revenue per MW is the model's first full year: contract energy less the ${f1(s.energyHaircutPct, 0)}% haircut, at the PPA tariffs${a.derived.peakPremiumM ? " plus the peaking premium" : ""}, before escalation. The snapshot uses full contract energy, so it reads slightly higher.</p>
-        ${d.claimedEquityIRR ? `<p class="note">The developer claims an equity IRR of ${f1(d.claimedEquityIRR)}%; the model gives ${f1(fin.equityIRR)}%.</p>` : ""}</section>`;
+        <section class="block"><h2>Stress tests</h2><p class="note">Your return at Rs ${f1(entry, 0)} a share, with the lowest DSCR on the right. The line marks your ${s.targetReturnPct}% target.</p>${stressBars(a.scenarios, s.targetReturnPct)}</section>`;
     }
   } else if (resultTab === "peers") {
     const pool = peerPool(project.id);
@@ -741,6 +725,48 @@ function renderResults() {
 
 const chartW = (max) => Math.max(340, Math.min(max, ($("#view-analyse .wrap:last-child")?.clientWidth || innerWidth) - (innerWidth < 700 ? 32 : 48)));
 const uniqueSignals = () => new Set(allEvidence().map((e) => [e.kind, e.pillar, e.label].join("|"))).size;
+
+// ------------------------------------------------------------------ financials
+function noModelHtml(a, d) {
+  const dv = a.derived, known = [["Installed capacity", d.mw ? `${f1(d.mw)} MW` : null, "mw"], ["Annual contract energy", d.energyGWh ? `${f1(d.energyGWh)} GWh` : null, "energyGWh"], ["Project cost", d.costCr ? `Rs ${f1(d.costCr)} cr` : null, "costCr"]];
+  const lead = a.dataIssues?.length ? `<h2>These figures don't fit together</h2><ul>${a.dataIssues.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="note">Revenue, profit, IRR and DSCR are off until this is corrected, because they would be meaningless.</p>`
+    : `<h2>Financials need three figures</h2><p class="note">Revenue, profit, IRR and DSCR appear once capacity, energy and cost are all in.</p>`;
+  return `<section class="block">${lead}<dl class="facts one">${known.map(([l, v, f]) => `<div><dt>${l}</dt><dd>${v ?? "missing"} <button class="linkish" data-field="${f}">${v ? "Change" : "Add"}</button></dd></div>`).join("")}${dv.costPerMW ? `<div><dt>Cost per MW</dt><dd>Rs ${f1(dv.costPerMW)} cr</dd></div>` : ""}${dv.plf ? `<div><dt>Plant load factor</dt><dd>${f1(dv.plf)}%</dd></div>` : ""}</dl></section>`;
+}
+const YEAR_COLS = [["Year", "t"], ["Revenue", "revenue"], ["O&M, insurance", "om"], ["Royalty", "royalty"], ["EBITDA", "ebitda"], ["Depre-ciation", "dep"], ["Interest", "interest"], ["Tax", "tax"], ["Net profit", "profit"], ["Loan repaid", "principal"], ["Loan left", "balance"], ["DSCR", "dscr"], ["Cash to equity", "equityCF"], ["EPS, Rs", "eps"]];
+const yearRows = (fin) => fin.rows.map((r) => ({ ...r, eps: (r.profit / fin.equity) * fin.face }));
+function financialsHtml(a, d, s, fin) {
+  const dv = a.derived, mw = Number(d.mw), y1 = fin.rows[0], e = fin.energy, blank = (k) => d[k] === undefined || d[k] === null || d[k] === "";
+  const as = (k) => (blank(k) ? ` <button class="linkish assumed" data-field="${k}">assumed</button>` : "");
+  const facts = (rows) => `<dl class="facts one">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>`;
+  const cr = (v, n = 1) => `Rs ${f1(v, n)} cr`;
+  const dryRev = (e.dry * e.dryRate) / 10, wetRev = (e.wet * e.wetRate) / 10;
+  const step = (l, how, v, c = "") => `<tr class="${c}"><td>${l}</td><td class="note">${how}</td><td class="num">${v < 0 ? "−" : ""}${f1(Math.abs(v), 1)}</td></tr>`;
+  const rows = yearRows(fin), sum = (k) => rows.reduce((x, r) => x + r[k], 0);
+  const cell = (r, k) => (k === "t" ? `<td>${r.t}</td>` : `<td class="num${(k === "dscr" && r.dscr !== null && r.dscr < 1) || (["profit", "equityCF", "eps"].includes(k) && r[k] < 0) ? " neg" : ""}">${r[k] === null ? "–" : (r[k] < 0 ? "−" : "") + f1(Math.abs(r[k]), k === "dscr" ? 2 : 1)}</td>`);
+  return `<div class="three">
+      <section class="block"><h2>Cost and funding</h2>${facts([["Project cost", cr(fin.cost)], ["Cost per MW", `Rs ${f1(dv.costPerMW)} cr`], ["Debt", `${cr(fin.debt)} (${f1((fin.debt / fin.cost) * 100, 0)}%)${as("debtPct")}`], ["Equity", `${cr(fin.equity)} (${f1((fin.equity / fin.cost) * 100, 0)}%)`], ["Interest rate", `${f1(fin.ratePct, 2)}%${as("interestPct")}`], ["Loan tenor", `${f1(fin.tenor, 0)} years${as("tenorYrs")}`], ["Yearly loan payment", cr(y1.ds)]])}</section>
+      <section class="block"><h2>Earnings, year 1</h2>${facts([["Revenue", cr(fin.rev1)], ["Revenue per MW", `Rs ${f1(fin.rev1 / mw, 2)} cr`], ["Revenue ÷ cost", `${f1((fin.rev1 / fin.cost) * 100)}%`], ["EBITDA", `${cr(fin.ebitda1)} (${f1(fin.ebitdaMargin1, 0)}%)`], ["Net profit", cr(y1.profit)], ["Earnings per share", `Rs ${f1(rows[0].eps)}`], ["Plant load factor", `${f1(dv.plf)}%`]])}</section>
+      <section class="block"><h2>Returns and cover</h2>${facts([["Equity IRR", `${f1(fin.equityIRR)}%`], ["Your IRR", `${f1(fin.investorIRR)}% at Rs ${f1(Number(d.entryPrice) || fin.face, 0)}${as("entryPrice")}`], ["Project IRR", `${f1(fin.projectIRR)}%`], ["Lowest DSCR", `${f1(fin.minDSCR, 2)}x`], ["Average DSCR", `${f1(fin.avgDSCR, 2)}x`], ["Equity payback", fin.payback === null ? "not within the licence" : `${f1(fin.payback)} years from COD`], ["Years modelled", `${fin.years}`]])}
+        ${d.claimedEquityIRR ? `<p class="note">The developer claims an equity IRR of ${f1(d.claimedEquityIRR)}%.</p>` : ""}</section></div>
+    <section class="block"><h2>How year 1 is worked out</h2><p class="note">Rs crore. Contract energy of ${f1(e.contract)} GWh less a ${f1(s.energyHaircutPct, 0)}% allowance for outages${blank("dryGWh") ? `; the dry share is assumed at ${f1(s.defaultDryShare, 0)}%` : ""}.</p>
+      <table class="steps"><tbody>
+      ${step("Dry-season energy", `${f1(e.dry)} GWh at Rs ${f1(e.dryRate, 2)}`, dryRev)}${step("Wet-season energy", `${f1(e.wet)} GWh at Rs ${f1(e.wetRate, 2)}`, wetRev)}${e.premiumCr ? step("Peak-hour premium", `${f1(d.peakingHours)} hours a day in the dry season`, e.premiumCr) : ""}
+      ${step("Revenue", "", y1.revenue, "sum")}${step("Operation and maintenance", `${f1(s.omPct, 2)}% of cost`, -fin.om1)}${step("Insurance", `${f1(s.insurancePct, 2)}% of cost`, -fin.insurance)}${step("Royalty", `Rs ${f1(s.royaltyCapEarly, 0)} per kW and ${f1(s.royaltyEnergyEarlyPct, 0)}% of revenue`, -y1.royalty)}
+      ${step("EBITDA", "", y1.ebitda, "sum")}${step("Depreciation", `cost over ${fin.years} years`, -y1.dep)}${step("Interest", `${f1(fin.ratePct, 2)}% on ${cr(fin.debt)}`, -y1.interest)}${step("Tax", s.taxHolidayFull ? `none for the first ${s.taxHolidayFull} years` : `${s.taxRatePct}%`, -y1.tax)}
+      ${step("Net profit", "", y1.profit, "sum")}${step("Add back depreciation", "no cash leaves", y1.dep)}${step("Loan repaid", "", -y1.principal)}${step("Cash left for shareholders", "", y1.equityCF, "sum")}
+      </tbody></table></section>
+    <section class="block"><h2>Cash each year</h2><p class="note legend"><i style="background:var(--blue)"></i> To the bank <i style="background:var(--water)"></i> To shareholders <i style="background:var(--red)"></i> Shortfall. Rs crore, by year from COD${fin.elapsed >= 1 ? "; faded years have passed" : ""}.</p>${cashChart(fin.rows, fin.elapsed, chartW(1192))}</section>
+    <section class="block"><div class="head-row"><h2>Year by year</h2><button class="btn small" id="btn-years-csv">Download for Excel</button></div><p class="note">Rs crore, from COD${fin.elapsed >= 1 ? `; about ${f1(fin.elapsed)} years have passed` : ""}.</p>
+      <div class="table-wrap"><table class="years"><thead><tr>${YEAR_COLS.map(([l], i) => `<th class="${i ? "num" : ""}">${esc(l).replace("Depre-ciation", "Depre&shy;ciation")}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${YEAR_COLS.map(([, k]) => cell(r, k)).join("")}</tr>`).join("")}</tbody>
+      <tfoot><tr>${YEAR_COLS.map(([, k]) => (k === "t" ? "<td>Total</td>" : `<td class="num">${["dscr", "balance", "eps"].includes(k) ? "" : f1(sum(k), 0)}</td>`)).join("")}</tr></tfoot></table></div>
+      <p class="note">Modelled, not audited: tariffs rise ${f1(s.escalationPct, 0)}% of the base rate ${s.escalationCount} times. The Assumptions tab lists every input used.</p></section>`;
+}
+function downloadYears() {
+  const { a, d } = lastAnalysis, q = (v) => `"${String(v).replace(/"/g, '""')}"`;
+  const csv = [YEAR_COLS.map(([l]) => q(l.replace("Depre-ciation", "Depreciation"))).join(","), ...yearRows(a.fin).map((r) => YEAR_COLS.map(([, k]) => (r[k] === null ? "" : Math.round(r[k] * 100) / 100)).join(","))].join("\r\n");
+  download(`${(d.name || "project").replace(/[^\w .-]+/g, "").trim()} financials.csv`, "\ufeff" + csv, "text/csv");
+}
 
 function renderRecent() {
   const el = $("#recent");
@@ -1011,6 +1037,7 @@ function bind() {
     const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); return switchView(g.dataset.goto); }
     const f = e.target.closest("[data-field]"); if (f) return goToField(f.dataset.field);
     const o = e.target.closest("#recent [data-open]"); if (o) return openRecord(allRecords().find((r) => r.id === o.dataset.open));
+    if (e.target.id === "btn-years-csv") return downloadYears();
     if (e.target.id === "wi-reset") { whatIf = null; renderResults(); }
   });
   $("#results").addEventListener("input", (e) => {

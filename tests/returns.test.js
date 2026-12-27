@@ -55,3 +55,11 @@ test("a company called Snow Rivers Limited is not a river", () => {
   assert.equal(extractFields("combining the energy from Snow Rivers Limited's operational 13.5 MW plant", "x").river, undefined);
   assert.equal(extractFields("The plant uses water of the Isuwa Khola in Sankhuwasabha", "x").river.value, "Isuwa Khola");
 });
+test("the yearly statement ties: profit, cash and loan balance", () => {
+  const f = analyse({ ...P, stage: "construction", rcod: iso(1) }, {}).fin;
+  for (const r of f.rows) assert.ok(Math.abs(r.profit + r.dep - r.principal - r.equityCF) < 1e-9);
+  assert.ok(Math.abs(f.rows.reduce((x, r) => x + r.principal, 0) - f.debt) < 1e-6);
+  assert.ok(f.rows[f.tenor - 1].balance < 1e-6);
+  const e = f.energy; assert.ok(Math.abs((e.dry * e.dryRate + e.wet * e.wetRate) / 10 + e.premiumCr - f.rev1) < 1e-9);
+  assert.ok(Math.abs(f.om1 + f.insurance - f.rows[0].om) < 1e-9);
+});
