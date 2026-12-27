@@ -5,6 +5,7 @@
  *   GET  ?action=ping                 -> { ok, ai, model, team }
  *   GET  ?action=fetch&url=...        -> web page as text + document links, or PDF as base64
  *   POST {action:"ai", mode:"extract"|"research", ...}   -> Gemini extraction / grounded web research
+ *   GET  ?action=shared -> every shared analysis, view only, no key
  *   POST {action:"library", op:"list"|"save"|"delete", key, record|id} -> shared team library (JSON files in your Drive)
  *   GET  ?action=ratings&q=name1|name2 -> rating rationales from CARE Ratings Nepal, ICRA Nepal, Infomerics Nepal
  *   GET  ?action=group&q=name1|name2|SYMBOL -> listed group companies with EPS, book value, P/E, dividend (Merolagani)
@@ -32,8 +33,9 @@ function doGet(e) {
     if (p.action === 'fetch') return out_(fetchUrl_(p.url));
     if (p.action === 'ratings') return out_(ratings_(String(p.q || '').split('|')));
     if (p.action === 'group') return out_(group_(String(p.q || '').split('|')));
+    if (p.action === 'shared') return out_({ items: sharedItems_().map(publicCopy_) });
     if (p.action === 'ipo') return out_(ipo_(String(p.q || '').split('|')));
-    return out_({ ok: true, ai: !!prop_('GEMINI_API_KEY'), model: prop_('GEMINI_MODEL') || 'gemini-3.5-flash-lite', team: !!prop_('TEAM_KEY') });
+    return out_({ ok: true, shared: true, ai: !!prop_('GEMINI_API_KEY'), model: prop_('GEMINI_MODEL') || 'gemini-3.5-flash-lite', team: !!prop_('TEAM_KEY') });
   } catch (err) { return out_({ error: String(err.message || err) }); }
 }
 
@@ -499,21 +501,42 @@ function folder_() {
   return f;
 }
 
+function sharedItems_() {
+  const items = [], it = folder_().getFilesByType('application/json');
+  while (it.hasNext()) { try { items.push(JSON.parse(it.next().getBlob().getDataAsString())); } catch (e) { /* skip unreadable */ } }
+  items.sort(function (a, b) { return String(b.savedAt).localeCompare(String(a.savedAt)); });
+  return items;
+}
+// What anyone with the link may read. Figures stay; the name of, and quotes from, a privately uploaded file do not.
+function publicCopy_(rec) {
+  const r = JSON.parse(JSON.stringify(rec));
+  (r.docs || []).forEach(function (d) {
+    if (d.url || ['pdf', 'text', 'html'].indexOf(d.kind) < 0) return;
+    d.name = 'Uploaded document';
+    Object.keys(d.fields || {}).forEach(function (k) { if (d.fields[k]) { d.fields[k].snippet = ''; d.fields[k].source = d.name; } });
+    // signals the owner dismissed are left out, since dismissals are matched on the quote being removed
+    const state = r.evidenceState || {};
+    d.evidence = (d.evidence || []).filter(function (e) {
+      const key = d.id + ':' + (e.rule || e.label) + ':' + String(e.snippet || '').slice(0, 40);
+      const keep = state[key] !== false; delete state[key];
+      e.snippet = ''; e.source = d.name;
+      return keep;
+    });
+  });
+  return r;
+}
 function library_(body) {
   const key = prop_('TEAM_KEY');
   if (!key) return { error: 'Team library is not set up. Add TEAM_KEY in the Apps Script project settings.' };
   if (body.key !== key) return { error: 'Wrong team key.' };
   const folder = folder_();
   if (body.op === 'list') {
-    const items = [], it = folder.getFilesByType('application/json');
-    while (it.hasNext()) { try { items.push(JSON.parse(it.next().getBlob().getDataAsString())); } catch (e) { /* skip unreadable */ } }
-    items.sort(function (a, b) { return String(b.savedAt).localeCompare(String(a.savedAt)); });
-    return { items: items };
+    return { items: sharedItems_() };
   }
   if (body.op === 'save') {
     const rec = body.record;
     if (!rec || !/^[a-z0-9-]{6,64}$/i.test(rec.id || '')) return { error: 'Record needs an id.' };
-    rec.savedAt = new Date().toISOString();
+    if (isNaN(Date.parse(rec.savedAt || ''))) rec.savedAt = new Date().toISOString();
     const json = JSON.stringify(rec);
     if (json.length > 2000000) return { error: 'Record too large.' };
     const name = rec.id + '.json';

@@ -1,12 +1,12 @@
-import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS, model, priceGuide, exitTable, coreFields } from "./engine.js?v=56";
-import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=56";
-import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=56";
-import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=56";
-import { scoreTrack, pillarBars, lostBars, stressBars, cashChart, schemeProfile, peerStrip, installTooltip } from "./charts.js?v=56";
-import { nextSteps } from "./advice.js?v=56";
-import { buildReport } from "./report.js?v=56";
-import { buildSnapshot, snapshotPng } from "./snapshot.js?v=56";
-import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=56";
+import { analyse, mergeSettings, comparePeers, peerMetrics, PEER_DIMENSIONS, model, priceGuide, exitTable, coreFields } from "./engine.js?v=57";
+import { DEFAULT_SETTINGS, PILLARS, SEED_PEERS, POLICY_NOTES, POLICY_AS_OF, DISTRICTS, CURVES, ratingScore, IPO_STAGES, IPO_STALE_MONTHS } from "./benchmarks.js?v=57";
+import { FIELDS, SECTIONS, FIELD_MAP, fieldSpec } from "./fields.js?v=57";
+import { extractFields, scanEvidence, mergeExtractions, searchLinks, normalise, mergeFocused } from "./extract.js?v=57";
+import { scoreTrack, pillarBars, lostBars, stressBars, cashChart, schemeProfile, peerStrip, installTooltip } from "./charts.js?v=57";
+import { nextSteps } from "./advice.js?v=57";
+import { buildReport } from "./report.js?v=57";
+import { buildSnapshot, snapshotPng } from "./snapshot.js?v=57";
+import { findInSebon, ipoFields, coreWords } from "./ipo.js?v=57";
 
 // ------------------------------------------------------------------ helpers
 const $ = (s, r = document) => r.querySelector(s);
@@ -99,7 +99,7 @@ const analyseRecord = (r) => analyse(r.data || {}, settings, evidenceOf(r.docs, 
 
 // ------------------------------------------------------------------ peers
 function libraryPeers(excludeId) {
-  return [...library, ...teamItems].filter((r) => r.id !== excludeId && r.data).map((r) => ({
+  return allRecords().filter((r) => r.id !== excludeId && r.data).map((r) => ({
     name: r.data.name || "Saved analysis", mw: r.data.mw, type: r.data.type, district: r.data.district, costCr: r.data.costCr,
     energyGWh: r.data.energyGWh, dryGWh: r.data.dryGWh, debtPct: r.data.debtPct, year: r.savedAt ? +r.savedAt.slice(0, 4) : null,
     ...freshSummary(r), source: "Library", fromLibrary: true,
@@ -376,6 +376,7 @@ async function checkAi() {
   $("#btn-ipo").disabled = !backendInfo.ok;
   renderSources();
   refreshIpo();
+  loadShared().then(syncShared);
 }
 
 // ------------------------------------------------------------------ credit ratings & group companies
@@ -597,7 +598,7 @@ function renderBusy() {
 }
 function renderMast() {
   const { a, d } = lastAnalysis, s = a.settings, fin = a.fin, empty = isEmpty() || a.composite === null;
-  $("#btn-report").disabled = $("#btn-save").disabled = $("#btn-save-team").disabled = isEmpty();
+  $("#btn-report").disabled = $("#btn-save").disabled = isEmpty();
   if (empty) { $("#mast-score").innerHTML = `<p class="note" id="busy"></p>`; return renderBusy(); }
   const top = fin ? fin.priceFor(s.targetReturnPct) : null, price = Number(d.entryPrice) || null;
   const med = (id) => { const c = comparePeers({}, peerPool(project.id)).find((x) => x.id === id); return c && c.n >= 3 ? c.median : null; };
@@ -743,8 +744,9 @@ const uniqueSignals = () => new Set(allEvidence().map((e) => [e.kind, e.pillar, 
 
 function renderRecent() {
   const el = $("#recent");
-  if (!isEmpty() || !library.length) { el.innerHTML = ""; return; }
-  el.innerHTML = `<h3>Or open a saved analysis</h3><ul class="gaps">${library.slice(0, 6).map((r) => `<li><button type="button" data-open="${r.id}"><b>${esc(r.data?.name || r.data?.company || "Untitled")}</b><span class="note">${r.data?.mw ? `${f1(r.data.mw)} MW, ` : ""}score ${analyseRecord(r).composite ?? "–"}</span></button></li>`).join("")}</ul>`;
+  const list = allRecords();
+  if (!isEmpty() || !list.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `<h3>Or open a saved analysis</h3><ul class="gaps">${list.slice(0, 6).map((r) => `<li><button type="button" data-open="${r.id}"><b>${esc(r.data?.name || r.data?.company || "Untitled")}</b><span class="note">${r.data?.mw ? `${f1(r.data.mw)} MW, ` : ""}score ${analyseRecord(r).composite ?? "–"}</span></button></li>`).join("")}</ul>`;
 }
 
 // what-if sliders: [key, label, min, max, step, text]
@@ -784,26 +786,88 @@ function libraryRecord() {
     summary: { score: a.composite, verdict: a.verdict.label, tone: a.verdict.tone, equityIRR: a.fin?.equityIRR ?? null, costPerMW: a.derived.costPerMW, plf: a.derived.plf },
   };
 }
-function saveToLibrary() {
+async function saveToLibrary() {
   const rec = libraryRecord();
   library = [rec, ...library.filter((r) => r.id !== rec.id)];
-  if (!save("ha.library", library)) return toast("Browser storage is full — export the library and remove old entries.");
-  toast("Saved to this browser's library.");
+  if (!save("ha.library", library)) return toast("Browser storage is full. Export the library and remove old entries.");
+  if (!teamKey) return toast("Saved in this browser only. Add the team key in Settings to share it.", 5000);
+  toast("Saved. Sharing…");
+  await syncShared();
+  if (synced[rec.id] === rec.savedAt) toast("Saved and shared.");
 }
-async function saveToTeam() {
-  if (!teamKey) { toast("Add the team key in Settings first."); return; }
-  try {
-    await apiPost({ action: "library", op: "save", key: teamKey, record: libraryRecord() });
-    toast("Saved to the team library.");
-  } catch (e) { toast(e.message, 5000); }
+
+// ------------------------------------------------------------------ shared library
+// Everyone with the link reads the shared projects; a browser holding the team key also uploads what it saves.
+let synced = load("ha.synced", {}); // record id -> savedAt last uploaded from this browser
+let shareState = "idle", shareError = "", syncing = null;
+const newer = (a, b) => (Date.parse(a.savedAt || 0) || 0) > (Date.parse(b.savedAt || 0) || 0);
+// one entry per project: your own copy, unless someone has shared a newer one
+function allRecords() {
+  const shared = new Map(teamItems.map((t) => [t.id, t]));
+  const mine = library.map((r) => { const t = shared.get(r.id); shared.delete(r.id); return t && newer(t, r) ? t : r; });
+  return [...mine, ...shared.values()];
 }
-async function loadTeam() {
-  if (!teamKey) return toast("Add the team key in Settings first.");
+const toShare = () => library.filter((r) => r.data && /^[a-z0-9-]{6,64}$/i.test(r.id) && synced[r.id] !== r.savedAt && !teamItems.some((t) => t.id === r.id && !newer(r, t)));
+async function loadShared() {
+  if (!backendInfo.shared) return;
+  shareState = "loading"; refreshLibraryViews();
   try {
-    const j = await apiPost({ action: "library", op: "list", key: teamKey });
-    teamItems = j.items.map((x) => ({ ...x, team: true }));
-    renderLibrary(); toast(`${teamItems.length} team analyses loaded.`);
-  } catch (e) { toast(e.message, 5000); }
+    teamItems = ((await apiGet({ action: "shared" })).items || []).filter((x) => x.id && x.data).map((x) => ({ ...x, team: true }));
+    shareState = "ready"; shareError = "";
+  } catch (e) { shareState = "error"; shareError = e.message; }
+  refreshLibraryViews();
+}
+function syncShared() {
+  syncing = (syncing || Promise.resolve()).then(async () => {
+    if (!teamKey || !backendInfo.shared || shareState !== "ready") return;
+    for (const r of toShare()) {
+      try {
+        await apiPost({ action: "library", op: "save", key: teamKey, record: r });
+        synced[r.id] = r.savedAt; save("ha.synced", synced);
+        teamItems = [{ ...r, team: true }, ...teamItems.filter((t) => t.id !== r.id)]; shareError = "";
+        refreshLibraryViews();
+      } catch (e) { shareError = e.message; toast(e.message, 5000); refreshLibraryViews(); return; }
+    }
+  });
+  return syncing;
+}
+async function deleteRecord(id) {
+  const shared = teamItems.some((t) => t.id === id);
+  if (!confirm(shared && teamKey ? "Delete this project for everyone?" : "Delete this saved analysis from this browser?")) return;
+  if (shared && teamKey) {
+    try { await apiPost({ action: "library", op: "delete", key: teamKey, id }); teamItems = teamItems.filter((t) => t.id !== id); } catch (e) { return toast(e.message, 5000); }
+  }
+  library = library.filter((r) => r.id !== id); save("ha.library", library);
+  delete synced[id]; save("ha.synced", synced); selected.delete(id);
+  renderLibrary();
+}
+function refreshLibraryViews() {
+  if ($("#view-library").classList.contains("active")) renderLibrary();
+  renderRecent(); openFromLink();
+}
+function shareStatus() {
+  if (!backendInfo.ok) return backendUrl ? "Connecting to the shared library…" : "";
+  if (shareState === "loading") return "Loading shared projects…";
+  if (shareError) return `Sharing problem: ${esc(shareError)}`;
+  const n = teamItems.length, wait = toShare().length;
+  const seen = n ? `${n} project${n > 1 ? "s are" : " is"} visible to anyone with the link.` : "No projects are shared yet.";
+  if (!wait) return seen;
+  return teamKey ? `${seen} Sharing ${wait} more…` : library.length ? `${seen} ${wait} in this browser ${wait > 1 ? "are" : "is"} not shared: <button class="linkish" data-goto-settings>add the team key</button> to share ${wait > 1 ? "them" : "it"}.` : seen;
+}
+// links: #library opens the library, #project=<id> opens one project
+let linkDone = false;
+function openFromLink() {
+  if (linkDone) return;
+  const m = location.hash.match(/^#project=([a-z0-9-]{6,64})$/i);
+  if (location.hash === "#library") { linkDone = true; return switchView("library"); }
+  if (!m) { linkDone = true; return; }
+  const rec = allRecords().find((r) => r.id === m[1]);
+  if (rec) { linkDone = true; openRecord(rec); }
+  else if (["ready", "error"].includes(shareState)) { linkDone = true; toast("That project is not in the shared library.", 5000); switchView("library"); }
+}
+async function copyLibraryLink() {
+  const link = `${location.origin}${location.pathname}#library`;
+  try { await navigator.clipboard.writeText(link); toast("Library link copied."); } catch { toast(link, 8000); }
 }
 function openRecord(rec) {
   project = dropDuplicateDocs({ id: rec.id, manual: rec.manual || {}, docs: rec.docs || [], evidenceState: rec.evidenceState || {} });
@@ -814,15 +878,16 @@ function openRecord(rec) {
 }
 const selected = new Set();
 function renderLibrary() {
-  const rows = [...library, ...teamItems.filter((t) => !library.some((l) => l.id === t.id))];
-  if (!rows.length) { $("#library-table").innerHTML = `<p class="muted">Nothing saved yet. Analyse a project and press “Save to library”.</p>`; $("#compare-card").hidden = true; return; }
+  const rows = allRecords();
+  $("#share-status").innerHTML = shareStatus();
+  if (!rows.length) { $("#library-table").innerHTML = `<p class="muted">${shareState === "loading" || (backendUrl && !backendInfo.ok) ? "" : "Nothing saved yet. Analyse a project and press “Save to library”."}</p>`; $("#compare-card").hidden = true; return; }
   const scored = rows.map((r) => ({ r, a: analyseRecord(r) }));
   $("#library-table").innerHTML = `<div class="table-wrap"><table><thead><tr><th></th><th>Project</th><th class="num">MW</th><th>Type</th><th>District</th><th>Score</th><th>Verdict</th><th class="num">Cost per MW</th><th class="num">Load factor</th><th class="num">Equity IRR</th><th class="num">Pay up to</th><th>IPO</th><th>Saved</th><th></th></tr></thead><tbody>
     ${scored.sort((x, y) => (y.a.composite ?? -1) - (x.a.composite ?? -1)).map(({ r, a }) => `<tr><td><input type="checkbox" data-sel="${r.id}" ${selected.has(r.id) ? "checked" : ""} style="width:auto" aria-label="Select for comparison"></td>
-      <td><button class="linkish" data-open="${r.id}">${esc(r.data?.name || r.data?.company || "Untitled")}</button>${r.team ? ` <span class="pill">team</span>` : ""}</td><td class="num">${f1(r.data?.mw)}</td><td>${esc(r.data?.type || "")}</td><td>${esc(r.data?.district || "")}</td>
+      <td><button class="linkish" data-open="${r.id}">${esc(r.data?.name || r.data?.company || "Untitled")}</button>${library.length && teamItems.some((t) => t.id === r.id) ? ` <span class="pill">shared</span>` : ""}</td><td class="num">${f1(r.data?.mw)}</td><td>${esc(r.data?.type || "")}</td><td>${esc(r.data?.district || "")}</td>
       <td><span class="mini"><b>${a.composite ?? "–"}</b><span><i class="${a.verdict.tone}" style="width:${a.composite ?? 0}%"></i></span></span></td><td><span class="verdict ${a.verdict.tone}" style="font-size:.86rem;white-space:nowrap" title="${esc(a.verdict.label)}">${esc(a.verdict.label.replace(/ — .*| \(.*/, "") + (a.verdict.code === "strong" ? ", strong" : ""))}</span></td>
       <td class="num">${f1(a.derived.costPerMW)}</td><td class="num">${a.derived.plf ? f1(a.derived.plf) + "%" : "—"}</td><td class="num">${a.fin ? f1(a.fin.equityIRR) + "%" : "—"}</td><td class="num">${a.fin ? "Rs " + f1(a.fin.priceFor(settings.targetReturnPct), 0) : "—"}</td><td class="small">${{ listed: "Listed", not_yet: "Not applied" }[r.data?.ipoStatus] || (r.data?.ipoStage === "approved" ? "Approved" : r.data?.ipoStage ? `Stage ${r.data.ipoStage}` : "—")}</td>
-      <td class="small" style="white-space:nowrap">${r.savedAt ? new Date(r.savedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : ""}</td><td>${r.team ? `<button class="btn small" data-tdel="${r.id}" aria-label="Delete from team library">✕</button>` : `<button class="btn small" data-del="${r.id}" aria-label="Delete">✕</button>`}</td></tr>`).join("")}
+      <td class="small" style="white-space:nowrap">${r.savedAt ? new Date(r.savedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : ""}</td><td>${teamKey || library.some((l) => l.id === r.id) ? `<button class="btn small" data-del="${r.id}" aria-label="Delete">✕</button>` : ""}</td></tr>`).join("")}
   </tbody></table></div><p class="small muted">Scores use the current settings. “Pay up to” is the highest share price that still earns ${settings.targetReturnPct}% a year from modelled dividends.</p>`;
   renderCompare(rows);
 }
@@ -899,7 +964,7 @@ function renderMethod() {
       <div class="setting" style="grid-template-columns:1fr"><label for="backend-url"><b>Backend URL</b> (Google Apps Script web app, ends in /exec)</label><input type="url" id="backend-url" value="${esc(backendUrl)}" placeholder="https://script.google.com/macros/s/…/exec"></div>
       <p class="small muted">Status: ${backendUrl ? (backendInfo.ok ? `connected · AI ${backendInfo.ai ? "on" : "off"} · team library ${backendInfo.team ? "on" : "off"}` : "not reachable") : "not connected"}. Setup takes about 5 minutes — see <a href="https://github.com/grgsuman23/project-analyzer#backend-setup-google-apps-script" target="_blank" rel="noopener">the guide</a>.</p>
       <div class="setting"><label for="team-key">Team key (shared library)</label><input type="password" id="team-key" value="${esc(teamKey)}" placeholder="from your admin"></div>
-      <p class="small muted">The team key is stored only in this browser.</p></article>
+      <p class="small muted">Anyone with the link can view the shared library. The key lets this browser add, update and delete projects; it is stored only here.</p></article>
   </div>`;
 }
 
@@ -945,7 +1010,7 @@ function bind() {
     const t = e.target.closest("[data-rtab]"); if (t) { resultTab = t.dataset.rtab; renderResults(); if (scrollY > $(".mast").offsetHeight) scrollTo({ top: $("#project-tabs").offsetTop - 60 }); return; }
     const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); return switchView(g.dataset.goto); }
     const f = e.target.closest("[data-field]"); if (f) return goToField(f.dataset.field);
-    const o = e.target.closest("#recent [data-open]"); if (o) return openRecord(library.find((r) => r.id === o.dataset.open));
+    const o = e.target.closest("#recent [data-open]"); if (o) return openRecord(allRecords().find((r) => r.id === o.dataset.open));
     if (e.target.id === "wi-reset") { whatIf = null; renderResults(); }
   });
   $("#results").addEventListener("input", (e) => {
@@ -967,7 +1032,6 @@ function bind() {
     try { toast("Preparing image…"); await snapshotPng($("#snapshot-card"), `${(d.company || d.name || "project").replace(/[^A-Za-z0-9 _.-]/g, "").trim() || "project"} snapshot.png`); }
     catch (e) { toast(e.message, 4000); }
   });
-  $("#btn-save-team").addEventListener("click", saveToTeam);
   $("#btn-report").addEventListener("click", () => {
     const { a, d } = lastAnalysis;
     const cmp = comparePeers(projectPeerValues(a, d), peerPool(project.id), { type: d.type });
@@ -977,14 +1041,12 @@ function bind() {
   // library
   $("#library-table").addEventListener("click", async (e) => {
     const t = e.target.closest("button"); if (!t) return;
-    if (t.dataset.open) openRecord([...library, ...teamItems].find((r) => r.id === t.dataset.open));
-    if (t.dataset.del && confirm("Delete this saved analysis?")) { library = library.filter((r) => r.id !== t.dataset.del); save("ha.library", library); renderLibrary(); }
-    if (t.dataset.tdel && confirm("Delete from the team library for everyone?")) {
-      try { await apiPost({ action: "library", op: "delete", key: teamKey, id: t.dataset.tdel }); teamItems = teamItems.filter((x) => x.id !== t.dataset.tdel); renderLibrary(); } catch (err) { toast(err.message); }
-    }
+    if (t.dataset.open) openRecord(allRecords().find((r) => r.id === t.dataset.open));
+    if (t.dataset.del) deleteRecord(t.dataset.del);
   });
+  $("#share-status").addEventListener("click", (e) => { if (e.target.closest("[data-goto-settings]")) { switchView("method"); $("#team-key").scrollIntoView({ block: "center" }); $("#team-key").focus(); } });
   $("#library-table").addEventListener("change", (e) => { const id = e.target.dataset.sel; if (!id) return; if (e.target.checked) { if (selected.size >= 4) { e.target.checked = false; return toast("Compare up to four at a time."); } selected.add(id); } else selected.delete(id); renderCompare([...library, ...teamItems]); });
-  $("#btn-team-refresh").addEventListener("click", loadTeam);
+  $("#btn-share-link").addEventListener("click", copyLibraryLink);
   $("#btn-export-lib").addEventListener("click", () => download("hydro-library.json", JSON.stringify(library, null, 2), "application/json"));
   $("#import-json").addEventListener("change", async (e) => { try { const arr = JSON.parse(await e.target.files[0].text()); const list = Array.isArray(arr) ? arr : [arr]; for (const r of list) if (r.id && r.data) library = [r, ...library.filter((x) => x.id !== r.id)]; save("ha.library", library); renderLibrary(); toast(`${list.length} imported.`); } catch { toast("That file is not a library export."); } e.target.value = ""; });
   // peers
@@ -999,7 +1061,7 @@ function bind() {
     if (t.dataset.ko) settings.knockouts[t.dataset.ko] = t.checked;
     if (t.dataset.weight) settings.pillarWeights[t.dataset.weight] = Number(t.value);
     if (t.dataset.geo) settings.geo[t.dataset.geo] = t.value.split(",").map((x) => x.trim()).filter(Boolean);
-    if (t.id === "team-key") { teamKey = t.value.trim(); save("ha.teamKey", teamKey); toast("Team key saved in this browser."); return; }
+    if (t.id === "team-key") { teamKey = t.value.trim(); save("ha.teamKey", teamKey); shareError = ""; if (!teamKey) return toast("Team key removed."); toast("Checking the key…"); const n = toShare().length; syncShared().then(() => { if (!shareError) toast(n ? `${n} project${n > 1 ? "s" : ""} shared.` : "Team key saved. New saves will be shared."); }); return; }
     if (t.id === "backend-url") { backendUrl = t.value.trim(); save("ha.backend", backendUrl); checkAi().then(renderMethod); return; }
     save("ha.settings", settings); renderMethod(); toast("Settings updated.");
   });
@@ -1012,5 +1074,6 @@ function download(name, content, type) {
 
 bind();
 afterSourcesChange();
+openFromLink();
 checkAi();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

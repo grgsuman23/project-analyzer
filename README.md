@@ -20,7 +20,7 @@ Everything is free to run: the website is on **GitHub Pages** and the optional b
 | Project / company website | Paste the URL — documents linked on the site are listed to pull in one click | Yes |
 | Report links, news articles | Paste the URL | Yes |
 | The wider internet | “Research on the web (AI)” — PPA, RCOD, rating, promoter record, floods, disputes, plus suggested peers | Yes + Gemini key |
-| Shared team library | “Save to team” / “Load team library” | Yes + team key |
+| Shared team library | Anyone with the link can view; “Save to library” shares automatically from a browser holding the team key | Yes + team key to add, change or delete |
 
 Every extracted figure is tagged with its source and the sentence it came from.
 

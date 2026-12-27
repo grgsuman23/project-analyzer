@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="assets/css/styles.css?v=56">
+  <link rel="stylesheet" href="assets/css/styles.css?v=57">
 </head>
 <body>
   <header class="topbar">
@@ -41,7 +41,6 @@
             <div class="toolbar-actions">
               <button class="btn" id="btn-new">New analysis</button>
               <button class="btn" id="btn-save">Save to library</button>
-              <button class="btn" id="btn-save-team" title="Shares this analysis with everyone who has the team key">Save to team</button>
               <button class="btn primary" id="btn-report">Client report</button>
             </div>
           </div>
@@ -102,11 +101,12 @@
       <div class="toolbar">
         <div><h1>Library</h1><p class="note">Every saved project, best score first. Tick two to four to compare them; saved projects also join the peer set.</p></div>
         <div class="toolbar-actions">
-          <button class="btn" id="btn-team-refresh">Load team library</button>
+          <button class="btn primary" id="btn-share-link">Copy library link</button>
           <label class="btn">Import JSON<input type="file" id="import-json" accept=".json" hidden></label>
           <button class="btn" id="btn-export-lib">Export JSON</button>
         </div>
       </div>
+      <p class="note" id="share-status" aria-live="polite"></p>
       <div id="library-table"></div>
       <article id="compare-card" hidden><h2>Side-by-side</h2><div id="compare"></div></article>
     </section>
@@ -150,7 +150,7 @@
   <div id="toast" role="status" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
-  <script src="assets/js/config.js?v=56"></script>
-  <script type="module" src="assets/js/app.js?v=56"></script>
+  <script src="assets/js/config.js?v=57"></script>
+  <script type="module" src="assets/js/app.js?v=57"></script>
 </body>
 </html>

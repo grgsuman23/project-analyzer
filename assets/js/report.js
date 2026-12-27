@@ -1,8 +1,8 @@
 // Printable client report (Samvardhan branding). Rendered into #report and printed / saved as PDF.
-import { scoreTrack, pillarBars, peerStrip } from "./charts.js?v=56";
-import { priceGuide } from "./engine.js?v=56";
-import { nextSteps } from "./advice.js?v=56";
-import { PILLARS } from "./benchmarks.js?v=56";
+import { scoreTrack, pillarBars, peerStrip } from "./charts.js?v=57";
+import { priceGuide } from "./engine.js?v=57";
+import { nextSteps } from "./advice.js?v=57";
+import { PILLARS } from "./benchmarks.js?v=57";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const f1 = (v, dp = 1) => (v === null || v === undefined || v === "" || !isFinite(v) ? "—" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: dp }));
